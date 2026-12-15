@@ -47,7 +47,7 @@ npx shadcn@latest add @wensity/wensity-base
 - `star-rating` - Star Rating
 - `copy-button` - Copy Button
 - `cookie-banner` - Cookie Banner
-- `github-activity-grid` - GitHub-Style Activity Grid
+- `github-activity-grid` - GitHub Contribution Graph
 - `gooey-navigation-menu` - Gooey Navigation Menu
 - `text-shimmer` - Text Shimmer
 - `text-flip` - Text Flip
