@@ -1,0 +1,493 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "typing-animation",
+  "type": "registry:block",
+  "title": "Typing Animation",
+  "description": "Typing Animation is a free React typing animation with two modes: a typewriter effect that types and deletes a list of phrases behind a blinking caret, and a stream mode that fades a growing string in word by word for AI replies, with no dependencies.",
+  "author": "Wensity <hey@wensity.com>",
+  "dependencies": [
+    "clsx",
+    "tailwind-merge"
+  ],
+  "registryDependencies": [],
+  "files": [
+    {
+      "path": "registry/wensity/lib/utils.ts",
+      "type": "registry:lib",
+      "target": "@lib/utils.ts",
+      "content": "import { type ClassValue, clsx } from \"clsx\";\nimport { twMerge } from \"tailwind-merge\";\n\nexport function cn(...inputs: ClassValue[]) {\n  return twMerge(clsx(inputs));\n}\n"
+    },
+    {
+      "path": "registry/wensity/typing-animation.tsx",
+      "type": "registry:component",
+      "target": "@components/wensity/typing-animation.tsx",
+      "content": "\"use client\";\n\nimport * as React from \"react\";\nimport { cn } from \"@/lib/utils\";\n\nexport type TypingAnimationMode = \"type\" | \"stream\";\n\nexport type TypingAnimationCaret = \"bar\" | \"block\" | \"underscore\";\n\nexport type TypingAnimationTrigger = \"mount\" | \"view\";\n\nexport type TypingAnimationDelete = \"backspace\" | \"select\";\n\nexport interface TypingAnimationProps\n  extends Omit<React.HTMLAttributes<HTMLElement>, \"children\"> {\n  /**\n   * `\"type\"` types and deletes through `phrases` with a caret. `\"stream\"`\n   * reveals `text` word by word, like an AI reply. Default: `\"type\"`.\n   */\n  mode?: TypingAnimationMode;\n  /** Type mode: one phrase, or a list to type and delete through. */\n  phrases?: string | string[];\n  /**\n   * Stream mode: the text so far. Keep passing the growing string from your\n   * token stream and only the new words animate. A text that does not start\n   * with the previous one restarts from the first word.\n   */\n  text?: string;\n  /**\n   * Stream mode: true while tokens are still arriving. A half finished last\n   * word waits until it is whole, and screen readers get the text once, when\n   * this turns false. Default: false\n   */\n  streaming?: boolean;\n  /** Tag rendered as the outer element. Default: `\"span\"`. */\n  as?: keyof React.JSX.IntrinsicElements;\n  /**\n   * Type mode: milliseconds per character. Stream mode: milliseconds per\n   * word. Default: 70 in type mode, 60 in stream mode.\n   */\n  speed?: number;\n  /** Type mode: milliseconds per deleted character. Default: 35 */\n  deleteSpeed?: number;\n  /**\n   * Type mode: how a phrase leaves. `\"backspace\"` removes one character at a\n   * time. `\"select\"` highlights it like selected text, then clears it in one\n   * go. Default: `\"backspace\"`.\n   */\n  deleteStyle?: TypingAnimationDelete;\n  /** Type mode: highlight colour for `deleteStyle=\"select\"`. Default: a tint of the text colour. */\n  selectionColor?: string;\n  /** Type mode: milliseconds a finished phrase stays before deleting. Default: 1600 */\n  pause?: number;\n  /** Milliseconds before the first character or word. Default: 0 */\n  startDelay?: number;\n  /** Type mode: start over after the last phrase. Default: true */\n  loop?: boolean;\n  /**\n   * Type mode: keep the words two phrases share at the start, and delete\n   * only what differs. Default: true\n   */\n  smartDelete?: boolean;\n  /** Type mode: uneven keystrokes with a beat after punctuation. Default: true */\n  natural?: boolean;\n  /**\n   * Type mode: render the first phrase already typed, so it is in the server\n   * HTML, then delete to the next. Default: false\n   */\n  startTyped?: boolean;\n  /**\n   * Type mode: hold the space of the longest phrase, so nothing around the\n   * text moves while it types. Default: false\n   */\n  reserve?: boolean;\n  /** Start on load, or when scrolled into view. Default: `\"view\"`. */\n  trigger?: TypingAnimationTrigger;\n  /** Show the caret. Default: true in type mode, false in stream mode. */\n  caret?: boolean;\n  /** Caret shape. Default: `\"bar\"`. */\n  caretStyle?: TypingAnimationCaret;\n  /** Caret colour. Default: the text colour. */\n  caretColor?: string;\n  /** Stream mode: milliseconds each word takes to fade in. Default: 450 */\n  fadeDuration?: number;\n  /** Stream mode: words sharpen from a light blur as they fade in. Default: true */\n  blur?: boolean;\n  /** Type mode: called with the phrase index each time a phrase finishes typing. */\n  onPhraseTyped?: (index: number) => void;\n  /**\n   * Called when the last phrase is typed with `loop` off, or when a stream\n   * that is no longer `streaming` has shown its last word.\n   */\n  onComplete?: () => void;\n  className?: string;\n}\n\nconst useIsoLayoutEffect =\n  typeof window === \"undefined\" ? React.useEffect : React.useLayoutEffect;\n\nconst REDUCED_QUERY = \"(prefers-reduced-motion: reduce)\";\n\nlet reducedQuery: MediaQueryList | undefined;\n\n/** One shared media query for every instance, read on each render. */\nfunction getReducedQuery() {\n  reducedQuery ??= window.matchMedia(REDUCED_QUERY);\n  return reducedQuery;\n}\n\nfunction subscribeReduced(onChange: () => void) {\n  const query = getReducedQuery();\n  query.addEventListener(\"change\", onChange);\n  return () => query.removeEventListener(\"change\", onChange);\n}\n\nfunction readReduced() {\n  return getReducedQuery().matches;\n}\n\nfunction readReducedOnServer() {\n  return false;\n}\n\ntype Segmenter = { segment: (input: string) => Iterable<{ segment: string }> };\n\nlet segmenter: Segmenter | null | undefined;\n\n/** Split into what a reader sees as one character, so an emoji types whole. */\nfunction splitCharacters(value: string): string[] {\n  if (segmenter === undefined) {\n    const Ctor = (Intl as unknown as { Segmenter?: new () => Segmenter }).Segmenter;\n    segmenter = Ctor ? new Ctor() : null;\n  }\n  if (!segmenter) return Array.from(value);\n  return Array.from(segmenter.segment(value), (part) => part.segment);\n}\n\n/** How many leading characters two phrases share, cut back to a whole word. */\nfunction sharedWords(a: string[], b: string[]): number {\n  const limit = Math.min(a.length, b.length);\n  let same = 0;\n  while (same < limit && a[same] === b[same]) same += 1;\n  if (same === a.length && same === b.length) return same;\n  while (same > 0 && !/\\s/.test(a[same - 1])) same -= 1;\n  return same;\n}\n\nfunction keystrokeDelay(character: string, speed: number, natural: boolean) {\n  const base = Math.max(8, speed);\n  if (!natural) return base;\n  const delay = base * (0.65 + Math.random() * 0.7);\n  return /[.,!?;:]/.test(character) ? delay + base * 3 : delay;\n}\n\n/**\n * A word joiner, written into the same text node as the last character. It\n * keeps the caret on that character's line. It is deliberately not a node of\n * its own: a node that moves with every keystroke is counted by browsers as\n * layout shift, which would cost a page its CLS score.\n */\nconst GLUE = \"\\u2060\";\n\n/** How long a selected phrase stays highlighted before it clears. */\nconst SELECT_HOLD = 420;\n\nconst CARET_SHAPE: Record<TypingAnimationCaret, string> = {\n  bar: \"bottom-[-0.1em] left-[0.05em] h-[0.9em] w-[max(2px,0.055em)] rounded-full\",\n  block: \"bottom-[-0.1em] left-[0.06em] h-[0.9em] w-[0.5em] rounded-[0.06em]\",\n  underscore: \"bottom-[-0.1em] left-[0.06em] h-[max(2px,0.075em)] w-[0.56em] rounded-full\",\n};\n\nfunction Caret({\n  shape,\n  color,\n  blink,\n}: {\n  shape: TypingAnimationCaret;\n  color?: string;\n  blink: boolean;\n}) {\n  const ref = React.useRef<HTMLSpanElement | null>(null);\n\n  // A resting caret blinks. While keys are landing it stays solid, the way a\n  // real one does.\n  useIsoLayoutEffect(() => {\n    const el = ref.current;\n    if (!el || !blink || typeof el.animate !== \"function\") return;\n    const animation = el.animate(\n      [\n        { opacity: 1, offset: 0 },\n        { opacity: 1, offset: 0.38 },\n        { opacity: 0, offset: 0.5 },\n        { opacity: 0, offset: 0.88 },\n        { opacity: 1, offset: 1 },\n      ],\n      { duration: 1000, iterations: Infinity },\n    );\n    return () => animation.cancel();\n  }, [blink]);\n\n  // Zero layout width, so the caret never pushes the text sideways. The text\n  // before it ends in a word joiner (see GLUE), so it never wraps alone.\n  return (\n    <span className=\"relative inline-block w-0 select-none\">\n      <span\n        ref={ref}\n        className={cn(\"absolute bg-current\", CARET_SHAPE[shape])}\n        style={color ? { backgroundColor: color } : undefined}\n      />\n    </span>\n  );\n}\n\nfunction StreamWords({\n  children,\n  duration,\n  blur,\n  rise,\n  after,\n}: {\n  children: string;\n  duration: number;\n  blur: boolean;\n  /** A single word can rise into place. A run of words only fades. */\n  rise: boolean;\n  after?: React.ReactNode;\n}) {\n  const ref = React.useRef<HTMLSpanElement | null>(null);\n\n  useIsoLayoutEffect(() => {\n    const el = ref.current;\n    if (!el || duration <= 0 || typeof el.animate !== \"function\") return;\n    const from: Keyframe = { opacity: 0 };\n    const to: Keyframe = { opacity: 1 };\n    if (rise) {\n      from.transform = \"translateY(3px)\";\n      to.transform = \"translateY(0)\";\n    }\n    if (blur) {\n      from.filter = \"blur(4px)\";\n      to.filter = \"blur(0px)\";\n    }\n    const animation = el.animate([from, to], {\n      duration,\n      easing: \"cubic-bezier(0.25, 0.6, 0.3, 1)\",\n    });\n    return () => animation.cancel();\n    // The fade belongs to the moment the words arrive, not to later prop changes.\n  }, []);\n\n  // The whitespace before the first word stays plain text, so a line break\n  // still breaks the paragraph.\n  const lead = children.match(/^\\s*/)?.[0] ?? \"\";\n  return (\n    <>\n      {lead}\n      <span ref={ref} className={rise ? \"inline-block\" : undefined}>\n        {children.slice(lead.length)}\n        {after}\n      </span>\n    </>\n  );\n}\n\ninterface TypeView {\n  key: string;\n  index: number;\n  count: number;\n  busy: boolean;\n  /** Characters from here to `count` are highlighted, about to be cleared. */\n  selectFrom: number | null;\n}\n\n/** Words revealed in the same beat. They share one element and one fade. */\ninterface StreamBatch {\n  /** First unit, and one past the last. */\n  start: number;\n  end: number;\n  /** The same range as character offsets into the text. */\n  from: number;\n  to: number;\n  /** When it was revealed. */\n  at: number;\n}\n\ninterface StreamView {\n  /** How many units are on screen. */\n  shown: number;\n  /** The text those units cover. A new text must still start with it. */\n  prefix: string;\n  /** Batches still fading. Everything before the first is plain text. */\n  batches: StreamBatch[];\n}\n\nconst EMPTY_STREAM: StreamView = { shown: 0, prefix: \"\", batches: [] };\n\n/**\n * TypingAnimation\n *\n * One component, two ways for text to arrive.\n *\n * - **Type** types and deletes through a list of phrases behind a caret.\n * - **Stream** reveals a controlled string word by word, each word fading\n *   in, so it can sit directly on a real token stream.\n *\n * The animated copy is hidden from assistive tech. Screen readers get one\n * plain copy of the text, and `prefers-reduced-motion` shows it at once.\n */\nexport function TypingAnimation({\n  mode = \"type\",\n  phrases,\n  text,\n  streaming = false,\n  as = \"span\",\n  speed,\n  deleteSpeed = 35,\n  deleteStyle = \"backspace\",\n  selectionColor,\n  pause = 1600,\n  startDelay = 0,\n  loop = true,\n  smartDelete = true,\n  natural = true,\n  startTyped = false,\n  reserve = false,\n  trigger = \"view\",\n  caret,\n  caretStyle = \"bar\",\n  caretColor,\n  fadeDuration = 450,\n  blur = true,\n  onPhraseTyped,\n  onComplete,\n  className,\n  ...rest\n}: TypingAnimationProps) {\n  const isStream = mode === \"stream\";\n  const reduced = React.useSyncExternalStore(subscribeReduced, readReduced, readReducedOnServer);\n\n  const rootRef = React.useRef<HTMLElement | null>(null);\n  const visibleRef = React.useRef(trigger === \"mount\");\n  const resumeRef = React.useRef<(() => void) | null>(null);\n  const [inView, setInView] = React.useState(false);\n  const started = trigger === \"mount\" || inView;\n\n  const options = {\n    speed: speed ?? (isStream ? 60 : 70),\n    deleteSpeed,\n    deleteStyle,\n    pause,\n    loop,\n    smartDelete,\n    natural,\n    fadeDuration,\n    onPhraseTyped,\n    onComplete,\n  };\n  const optionsRef = React.useRef(options);\n  useIsoLayoutEffect(() => {\n    optionsRef.current = options;\n  });\n\n  useIsoLayoutEffect(() => {\n    const root = rootRef.current;\n    if (trigger !== \"view\" || !root) {\n      visibleRef.current = true;\n      return;\n    }\n    const observer = new IntersectionObserver(\n      (entries) => {\n        for (const entry of entries) {\n          visibleRef.current = entry.isIntersecting;\n          if (!entry.isIntersecting) continue;\n          setInView(true);\n          const resume = resumeRef.current;\n          resumeRef.current = null;\n          resume?.();\n        }\n      },\n      { threshold: 0.2 },\n    );\n    observer.observe(root);\n    return () => observer.disconnect();\n  }, [trigger]);\n\n  /* ── Type mode ─────────────────────────────────────────────────────── */\n\n  const source = isStream ? [] : (phrases ?? text ?? []);\n  const list = (Array.isArray(source) ? source : [source]).filter((phrase) => phrase.length > 0);\n  // Keyed on the words, not the array: `phrases={[\"a\", \"b\"]}` written inline\n  // is a new array on every parent render and must not restart the typing.\n  const listKey = list.join(\"\\u0000\");\n  const [split, setSplit] = React.useState(() => ({\n    key: listKey,\n    characters: list.map(splitCharacters),\n  }));\n  let characters = split.characters;\n  if (split.key !== listKey) {\n    characters = list.map(splitCharacters);\n    setSplit({ key: listKey, characters });\n  }\n\n  const initialCount = startTyped ? (characters[0]?.length ?? 0) : 0;\n  const [typeView, setTypeView] = React.useState<TypeView>({\n    key: listKey,\n    index: 0,\n    count: initialCount,\n    busy: false,\n    selectFrom: null,\n  });\n  // A new list shows its own first frame at once, before the loop restarts.\n  const view: TypeView =\n    typeView.key === listKey\n      ? typeView\n      : { key: listKey, index: 0, count: initialCount, busy: false, selectFrom: null };\n\n  React.useEffect(() => {\n    if (isStream || reduced || !started || characters.length === 0) return;\n\n    let index = 0;\n    let count = startTyped ? characters[0].length : 0;\n    let phase: \"type\" | \"hold\" | \"delete\" = count > 0 ? \"hold\" : \"type\";\n    let timer: ReturnType<typeof setTimeout> | undefined;\n\n    let selecting = false;\n    const show = (busy: boolean, selectFrom: number | null = null) =>\n      setTypeView({ key: listKey, index, count, busy, selectFrom });\n    const wait = (ms: number) => {\n      timer = setTimeout(step, Math.max(0, ms));\n    };\n\n    function step() {\n      // Off screen the loop parks itself and picks up where it stopped.\n      if (!visibleRef.current) {\n        resumeRef.current = step;\n        return;\n      }\n      const opts = optionsRef.current;\n      const current = characters[index];\n\n      if (phase === \"type\") {\n        if (count < current.length) {\n          count += 1;\n          show(true);\n          wait(keystrokeDelay(current[count - 1], opts.speed, opts.natural));\n          return;\n        }\n        phase = \"hold\";\n      }\n\n      if (phase === \"hold\") {\n        show(false);\n        opts.onPhraseTyped?.(index);\n        if (!opts.loop && index === characters.length - 1) {\n          opts.onComplete?.();\n          return;\n        }\n        phase = \"delete\";\n        wait(opts.pause);\n        return;\n      }\n\n      const next = (index + 1) % characters.length;\n      const floor =\n        opts.smartDelete && characters.length > 1 ? sharedWords(current, characters[next]) : 0;\n      if (count > floor && opts.deleteStyle === \"select\") {\n        if (!selecting) {\n          selecting = true;\n          show(false, floor);\n          wait(SELECT_HOLD);\n          return;\n        }\n        selecting = false;\n        count = floor;\n      } else if (count > floor) {\n        count -= 1;\n        show(true);\n        wait(Math.max(8, opts.deleteSpeed));\n        return;\n      }\n      index = next;\n      phase = \"type\";\n      show(false);\n      wait(Math.min(opts.pause, 320));\n    }\n\n    wait(startDelay);\n    return () => {\n      clearTimeout(timer);\n      resumeRef.current = null;\n    };\n  }, [isStream, reduced, started, characters, listKey, startTyped, startDelay]);\n\n  /* ── Stream mode ───────────────────────────────────────────────────── */\n\n  const streamText = isStream ? (text ?? \"\") : \"\";\n  // Each unit is a word with the whitespace before it, so line breaks hold.\n  const units = React.useMemo(() => streamText.match(/\\s*\\S+/g) ?? [], [streamText]);\n  const available =\n    streaming && !/\\s$/.test(streamText) ? Math.max(0, units.length - 1) : units.length;\n\n  const [streamView, setStreamView] = React.useState<StreamView>(EMPTY_STREAM);\n  // Text that grew keeps its place. Anything else is a new reply. Checked\n  // against what is on screen, so a growing text costs no extra render.\n  const stream = streamText.startsWith(streamView.prefix) ? streamView : EMPTY_STREAM;\n  if (stream !== streamView) setStreamView(EMPTY_STREAM);\n\n  const liveRef = React.useRef({ view: stream, units, available, text: streamText });\n  useIsoLayoutEffect(() => {\n    liveRef.current = { view: stream, units, available, text: streamText };\n  });\n\n  const pending = isStream && !reduced && started && stream.shown < available;\n  const streamStarted = stream.shown > 0;\n\n  React.useEffect(() => {\n    if (!pending) return;\n    let timer: ReturnType<typeof setTimeout> | undefined;\n\n    const tick = () => {\n      const opts = optionsRef.current;\n      const live = liveRef.current;\n      const current = live.view;\n      if (current.shown < live.available) {\n        // One word a beat. A long backlog (a big chunk, a tab that slept)\n        // is paid off in larger steps so the text never trails the stream.\n        const backlog = live.available - current.shown;\n        const end = current.shown + (backlog > 24 ? Math.ceil(backlog / 24) : 1);\n        const now = performance.now();\n\n        const from = current.prefix.length;\n        let to = from;\n        for (let k = current.shown; k < end; k += 1) to += live.units[k].length;\n\n        // Batches whose fade is over fold back into plain text, so a long\n        // reply never keeps more than a handful of elements.\n        const cutoff = now - opts.fadeDuration - 80;\n        const batches = current.batches.filter((batch) => batch.at > cutoff);\n        batches.push({ start: current.shown, end, from, to, at: now });\n\n        const next: StreamView = { shown: end, prefix: live.text.slice(0, to), batches };\n        live.view = next;\n        setStreamView(next);\n      }\n      timer = setTimeout(tick, Math.max(8, opts.speed));\n    };\n\n    timer = setTimeout(tick, streamStarted ? 0 : Math.max(0, startDelay));\n    return () => clearTimeout(timer);\n    // `pending` flips when the reveal catches up or new words arrive. The\n    // tick reads everything else live.\n    // eslint-disable-next-line react-hooks/exhaustive-deps\n  }, [pending]);\n\n  const streamDone =\n    isStream && !streaming && units.length > 0 && (reduced || stream.shown >= units.length);\n  React.useEffect(() => {\n    if (streamDone) optionsRef.current.onComplete?.();\n  }, [streamDone, streamText]);\n\n  /* ── Render ────────────────────────────────────────────────────────── */\n\n  let visible: React.ReactNode;\n  let srText: string;\n  let caretOn: boolean;\n  let caretBlink: boolean;\n\n  if (isStream) {\n    srText = streaming ? \"\" : streamText;\n    caretOn = caret === true && !reduced && (streaming || pending);\n    caretBlink = !pending;\n    if (reduced) {\n      visible = streamText;\n    } else {\n      const { batches } = stream;\n      const caretNode = caretOn ? (\n        <Caret shape={caretStyle} color={caretColor} blink={caretBlink} />\n      ) : null;\n      const settledText = streamText.slice(0, batches.length ? batches[0].from : stream.prefix.length);\n      // With every word on screen the last one may still be growing, so the\n      // last batch runs to the end of the text, not to where it once ended.\n      const lastTo =\n        stream.shown >= units.length ? streamText.trimEnd().length : stream.prefix.length;\n      visible = (\n        <>\n          {batches.length === 0 && caretNode ? settledText + GLUE : settledText}\n          {batches.map((batch, i) => {\n            const last = i === batches.length - 1;\n            const words = streamText.slice(batch.from, last ? lastTo : batch.to);\n            return (\n              <StreamWords\n                key={batch.start}\n                duration={fadeDuration}\n                blur={blur}\n                rise={batch.end - batch.start === 1}\n                after={last ? caretNode : undefined}\n              >\n                {last && caretNode ? words + GLUE : words}\n              </StreamWords>\n            );\n          })}\n          {batches.length === 0 ? caretNode : null}\n        </>\n      );\n    }\n  } else {\n    srText = list.join(\", \");\n    // A selection has no caret, the same as in a real text field.\n    caretOn = caret !== false && !reduced && list.length > 0 && view.selectFrom === null;\n    caretBlink = !view.busy;\n    if (reduced) {\n      visible = list[0] ?? \"\";\n    } else {\n      const typed = (characters[view.index] ?? []).slice(0, view.count);\n      const from = view.selectFrom;\n      visible =\n        from === null ? (\n          typed.join(\"\") + (caretOn ? GLUE : \"\")\n        ) : (\n          <>\n            {typed.slice(0, from).join(\"\")}\n            <span\n              className=\"rounded-[0.08em] bg-[color-mix(in_srgb,currentColor_22%,transparent)] [-webkit-box-decoration-break:clone] [box-decoration-break:clone]\"\n              style={selectionColor ? { backgroundColor: selectionColor } : undefined}\n            >\n              {typed.slice(from).join(\"\")}\n            </span>\n          </>\n        );\n    }\n  }\n\n  const holdSpace = reserve && !isStream && list.length > 0;\n\n  const Tag = as as unknown as React.ComponentType<\n    React.HTMLAttributes<HTMLElement> & { ref?: React.RefCallback<HTMLElement | null> }\n  >;\n\n  return (\n    <Tag\n      {...rest}\n      ref={(node) => {\n        rootRef.current = node;\n      }}\n      aria-busy={isStream && streaming ? true : undefined}\n      className={cn(\"relative\", holdSpace && \"inline-grid max-w-full\", className)}\n    >\n      <span className=\"sr-only\" aria-live={isStream ? \"polite\" : undefined}>\n        {srText}\n      </span>\n      {holdSpace\n        ? list.map((phrase, i) => (\n            <span\n              key={i}\n              aria-hidden=\"true\"\n              className=\"invisible whitespace-pre-wrap [grid-area:1/1]\"\n            >\n              {phrase}\n            </span>\n          ))\n        : null}\n      <span\n        aria-hidden=\"true\"\n        className={cn(\"whitespace-pre-wrap\", holdSpace && \"[grid-area:1/1]\")}\n      >\n        {visible}\n        {caretOn && !isStream ? (\n          <Caret shape={caretStyle} color={caretColor} blink={caretBlink} />\n        ) : null}\n      </span>\n    </Tag>\n  );\n}\n"
+    }
+  ],
+  "cssVars": {
+    "theme": {
+      "font-sans": "var(--font-satoshi, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif)",
+      "font-display": "var(--font-satoshi, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif)",
+      "font-heading": "var(--font-cabinet, ui-sans-serif, system-ui, sans-serif)",
+      "color-background": "var(--background)",
+      "color-foreground": "var(--foreground)",
+      "color-surface": "var(--surface)",
+      "color-surface-muted": "var(--surface-muted)",
+      "color-border": "var(--border)",
+      "color-border-strong": "var(--border-strong)",
+      "color-muted": "var(--muted)",
+      "color-muted-foreground": "var(--muted-foreground)",
+      "color-ring": "var(--ring)",
+      "color-chili-50": "#fff1ee",
+      "color-chili-100": "#ffe2db",
+      "color-chili-200": "#ffa896",
+      "color-chili-300": "#ff8a73",
+      "color-chili-400": "#f15a45",
+      "color-chili-500": "#cd1c18",
+      "color-chili-600": "#b31614",
+      "color-chili-700": "#9b1313",
+      "color-chili-800": "#6a0d0e",
+      "color-chili-900": "#38000a",
+      "color-chili-950": "#1f0006",
+      "color-primitive-surface-elevated": "var(--primitive-surface-elevated)",
+      "color-primitive-surface-overlay": "var(--primitive-surface-overlay)",
+      "color-primitive-surface-hover": "var(--primitive-surface-hover)",
+      "color-primitive-surface-active": "var(--primitive-surface-active)",
+      "color-primitive-surface-selected": "var(--primitive-surface-selected)",
+      "color-primitive-border-subtle": "var(--primitive-border-subtle)",
+      "color-primitive-ring": "var(--primitive-ring)",
+      "color-primitive-text-secondary": "var(--primitive-text-secondary)",
+      "color-primitive-text-placeholder": "var(--primitive-text-placeholder)",
+      "color-primitive-text-inverse": "var(--primitive-text-inverse)",
+      "color-primitive-destructive": "var(--primitive-destructive)",
+      "color-primitive-destructive-hover": "var(--primitive-destructive-hover)",
+      "color-primitive-destructive-active": "var(--primitive-destructive-active)",
+      "color-primitive-destructive-foreground": "var(--primitive-destructive-foreground)",
+      "color-primitive-destructive-surface": "var(--primitive-destructive-surface)",
+      "color-primitive-destructive-border": "var(--primitive-destructive-border)",
+      "color-primitive-success": "var(--primitive-success)",
+      "color-primitive-warning": "var(--primitive-warning)",
+      "color-primitive-info": "var(--primitive-info)",
+      "color-primitive-control-solid": "var(--primitive-control-solid)",
+      "color-primitive-control-solid-hover": "var(--primitive-control-solid-hover)",
+      "color-primitive-control-solid-active": "var(--primitive-control-solid-active)",
+      "color-primitive-control-solid-foreground": "var(--primitive-control-solid-foreground)",
+      "color-primitive-chart-1": "var(--primitive-chart-1)",
+      "color-primitive-chart-2": "var(--primitive-chart-2)",
+      "color-primitive-chart-3": "var(--primitive-chart-3)",
+      "color-primitive-chart-4": "var(--primitive-chart-4)",
+      "color-primitive-chart-5": "var(--primitive-chart-5)",
+      "color-primitive-chart-6": "var(--primitive-chart-6)",
+      "radius-primitive": "var(--primitive-radius)",
+      "radius-primitive-control": "var(--primitive-radius-control)",
+      "radius-primitive-control-sm": "var(--primitive-radius-control-sm)",
+      "radius-primitive-surface": "var(--primitive-radius-surface)",
+      "radius-primitive-popup": "var(--primitive-radius-popup)",
+      "radius-primitive-item": "var(--primitive-radius-item)",
+      "font-primitive-sans": "var(--primitive-font-sans)",
+      "font-primitive-display": "var(--primitive-font-display)",
+      "font-primitive-mono": "var(--primitive-font-mono)",
+      "spacing-primitive-control-height-sm": "var(--primitive-control-height-sm)",
+      "spacing-primitive-control-height-md": "var(--primitive-control-height-md)",
+      "spacing-primitive-control-height-lg": "var(--primitive-control-height-lg)"
+    },
+    "light": {
+      "background": "#fafafa",
+      "foreground": "#0a0a0a",
+      "surface": "#ffffff",
+      "surface-muted": "#f4f4f5",
+      "border": "rgba(10, 10, 10, 0.08)",
+      "border-strong": "rgba(10, 10, 10, 0.16)",
+      "muted": "#f4f4f5",
+      "muted-foreground": "#52525b",
+      "ring": "#cd1c18",
+      "pattern-fg": "rgba(10, 10, 10, 0.07)",
+      "llb-primary": "#18181b",
+      "llb-primary-fg": "#ffffff",
+      "llb-success": "#1f883d",
+      "llb-error": "#cf222e",
+      "primitive-surface-elevated": "#ffffff",
+      "primitive-surface-overlay": "#ffffff",
+      "primitive-surface-hover": "color-mix(in srgb, var(--foreground) 4%, transparent)",
+      "primitive-surface-active": "color-mix(in srgb, var(--foreground) 7%, transparent)",
+      "primitive-surface-selected": "color-mix(in srgb, var(--foreground) 6%, transparent)",
+      "primitive-border-subtle": "color-mix(in srgb, var(--border) 60%, transparent)",
+      "primitive-ring": "color-mix(in srgb, var(--foreground) 45%, transparent)",
+      "primitive-text-secondary": "color-mix(in srgb, var(--foreground) 72%, transparent)",
+      "primitive-text-placeholder": "color-mix(in srgb, var(--muted-foreground) 85%, transparent)",
+      "primitive-radius": "0.75rem",
+      "primitive-font-sans": "var(--font-sans)",
+      "primitive-font-display": "var(--font-display)",
+      "primitive-font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      "primitive-control-solid": "#24292d",
+      "primitive-control-solid-hover": "#2c3237",
+      "primitive-control-solid-active": "#1e2326",
+      "primitive-control-solid-foreground": "#ffffff",
+      "primitive-chart-1": "#2a78d6",
+      "primitive-chart-2": "#1baf7a",
+      "primitive-chart-3": "#eda100",
+      "primitive-chart-4": "#008300",
+      "primitive-chart-5": "#4a3aa7",
+      "primitive-chart-6": "#e34948",
+      "primitive-text-inverse": "#ffffff",
+      "primitive-text-hint": "0.6875rem",
+      "primitive-destructive": "#dc2626",
+      "primitive-destructive-hover": "#b91c1c",
+      "primitive-destructive-active": "#991b1b",
+      "primitive-destructive-foreground": "#ffffff",
+      "primitive-destructive-surface": "rgba(220, 38, 38, 0.10)",
+      "primitive-destructive-border": "rgba(220, 38, 38, 0.45)",
+      "primitive-success": "#047857",
+      "primitive-success-surface": "rgba(4, 120, 87, 0.10)",
+      "primitive-success-border": "rgba(4, 120, 87, 0.45)",
+      "primitive-warning": "#b45309",
+      "primitive-warning-surface": "rgba(180, 83, 9, 0.10)",
+      "primitive-warning-border": "rgba(180, 83, 9, 0.45)",
+      "primitive-info": "#0369a1",
+      "primitive-info-surface": "rgba(3, 105, 161, 0.10)",
+      "primitive-info-border": "rgba(3, 105, 161, 0.45)",
+      "primitive-radius-control": "var(--primitive-radius)",
+      "primitive-radius-control-sm": "min(calc(var(--primitive-radius) * 0.8), 12px)",
+      "primitive-radius-surface": "calc(var(--primitive-radius) * 1.4)",
+      "primitive-radius-popup": "var(--primitive-radius)",
+      "primitive-radius-item": "calc(var(--primitive-radius) * 0.8)",
+      "primitive-control-height-sm": "2rem",
+      "primitive-control-height-md": "2.25rem",
+      "primitive-control-height-lg": "2.5rem",
+      "primitive-shadow-raised": "0 1px 1px -0.5px rgba(10, 10, 10, 0.08), 0 2px 6px -2px rgba(10, 10, 10, 0.08)",
+      "primitive-shadow-overlay": "0 2px 4px -1px rgba(10, 10, 10, 0.06), 0 8px 16px -4px rgba(10, 10, 10, 0.08), 0 16px 32px -8px rgba(10, 10, 10, 0.14)",
+      "primitive-shadow-modal": "0 4px 8px -2px rgba(10, 10, 10, 0.06), 0 16px 32px -8px rgba(10, 10, 10, 0.12), 0 32px 64px -16px rgba(10, 10, 10, 0.2)",
+      "primitive-edge": "rgba(10, 10, 10, 0.1)",
+      "primitive-catchlight": "rgba(10, 10, 10, 0.06)",
+      "primitive-groove-shadow": "rgba(10, 10, 10, 0.08)",
+      "primitive-groove-highlight": "rgba(255, 255, 255, 0.85)",
+      "primitive-shadow-drop": "0 1px 1px -0.5px rgba(10, 10, 10, 0.1), 0 2px 4px -1px rgba(10, 10, 10, 0.06)",
+      "primitive-shadow-recess": "inset 0 2px 3px -1px rgba(10, 10, 10, 0.1)",
+      "primitive-control-face": "var(--primitive-surface-elevated)",
+      "primitive-field-face": "var(--primitive-surface-elevated)",
+      "primitive-well": "rgba(10, 10, 10, 0.045)",
+      "primitive-shadow-well": "inset 0 1px 2px 0 rgba(10, 10, 10, 0.06)",
+      "primitive-tint-hover": "rgba(10, 10, 10, 0.045)",
+      "primitive-tint-press": "rgba(10, 10, 10, 0.06)",
+      "primitive-footer": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, black)",
+      "primitive-overlay-face": "var(--primitive-surface-overlay)",
+      "primitive-frame-face": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, black)",
+      "primitive-z-overlay": "100",
+      "primitive-z-popover": "130",
+      "primitive-z-toast": "140",
+      "primitive-backdrop": "rgba(0, 0, 0, 0.6)",
+      "primitive-motion-fast": "80ms",
+      "primitive-motion-fast-exit": "60ms",
+      "primitive-motion-moderate": "160ms",
+      "primitive-motion-moderate-exit": "120ms",
+      "primitive-motion-slow": "240ms",
+      "primitive-motion-slow-exit": "160ms",
+      "primitive-ease": "cubic-bezier(0.23, 1, 0.32, 1)"
+    },
+    "dark": {
+      "background": "#0a0a0b",
+      "foreground": "#f5f5f6",
+      "surface": "#111113",
+      "surface-muted": "#18181b",
+      "border": "rgba(255, 255, 255, 0.08)",
+      "border-strong": "rgba(255, 255, 255, 0.14)",
+      "muted": "#1c1c1f",
+      "muted-foreground": "#a1a1aa",
+      "ring": "#cd1c18",
+      "pattern-fg": "rgba(255, 255, 255, 0.06)",
+      "llb-primary": "#f5f5f6",
+      "llb-primary-fg": "#0a0a0b",
+      "llb-success": "#2da44e",
+      "llb-error": "#f85149",
+      "primitive-surface-elevated": "#0f0f10",
+      "primitive-surface-overlay": "#141415",
+      "primitive-surface-hover": "color-mix(in srgb, var(--foreground) 5%, transparent)",
+      "primitive-surface-active": "color-mix(in srgb, var(--foreground) 10%, transparent)",
+      "primitive-surface-selected": "color-mix(in srgb, var(--foreground) 8%, transparent)",
+      "primitive-border-subtle": "color-mix(in srgb, var(--border) 60%, transparent)",
+      "primitive-ring": "color-mix(in srgb, var(--foreground) 45%, transparent)",
+      "primitive-text-secondary": "color-mix(in srgb, var(--foreground) 72%, transparent)",
+      "primitive-text-placeholder": "color-mix(in srgb, var(--muted-foreground) 85%, transparent)",
+      "primitive-radius": "0.75rem",
+      "primitive-font-sans": "var(--font-sans)",
+      "primitive-font-display": "var(--font-display)",
+      "primitive-font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      "primitive-control-solid": "#f5f3ee",
+      "primitive-control-solid-hover": "#ffffff",
+      "primitive-control-solid-active": "#e8e4da",
+      "primitive-control-solid-foreground": "#151719",
+      "primitive-chart-1": "#3987e5",
+      "primitive-chart-2": "#199e70",
+      "primitive-chart-3": "#c98500",
+      "primitive-chart-4": "#008300",
+      "primitive-chart-5": "#9085e9",
+      "primitive-chart-6": "#e66767",
+      "primitive-text-inverse": "#151719",
+      "primitive-text-hint": "0.6875rem",
+      "primitive-destructive": "#e11d2e",
+      "primitive-destructive-hover": "#c1121f",
+      "primitive-destructive-active": "#a4161a",
+      "primitive-destructive-foreground": "#ffffff",
+      "primitive-destructive-surface": "rgba(225, 29, 46, 0.12)",
+      "primitive-destructive-border": "rgba(225, 29, 46, 0.52)",
+      "primitive-success": "#34d399",
+      "primitive-success-surface": "rgba(52, 211, 153, 0.12)",
+      "primitive-success-border": "rgba(52, 211, 153, 0.45)",
+      "primitive-warning": "#fbbf24",
+      "primitive-warning-surface": "rgba(251, 191, 36, 0.12)",
+      "primitive-warning-border": "rgba(251, 191, 36, 0.45)",
+      "primitive-info": "#38bdf8",
+      "primitive-info-surface": "rgba(56, 189, 248, 0.12)",
+      "primitive-info-border": "rgba(56, 189, 248, 0.45)",
+      "primitive-radius-control": "var(--primitive-radius)",
+      "primitive-radius-control-sm": "min(calc(var(--primitive-radius) * 0.8), 12px)",
+      "primitive-radius-surface": "calc(var(--primitive-radius) * 1.4)",
+      "primitive-radius-popup": "var(--primitive-radius)",
+      "primitive-radius-item": "calc(var(--primitive-radius) * 0.8)",
+      "primitive-control-height-sm": "2rem",
+      "primitive-control-height-md": "2.25rem",
+      "primitive-control-height-lg": "2.5rem",
+      "primitive-shadow-raised": "inset 0 1px 0 0 rgba(255, 255, 255, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.6), 0 2px 6px -2px rgba(0, 0, 0, 0.5)",
+      "primitive-shadow-overlay": "inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 2px 4px -1px rgba(0, 0, 0, 0.4), 0 8px 16px -4px rgba(0, 0, 0, 0.45), 0 16px 32px -8px rgba(0, 0, 0, 0.65)",
+      "primitive-shadow-modal": "inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 4px 8px -2px rgba(0, 0, 0, 0.4), 0 16px 32px -8px rgba(0, 0, 0, 0.55), 0 32px 64px -16px rgba(0, 0, 0, 0.75)",
+      "primitive-edge": "rgba(255, 255, 255, 0.09)",
+      "primitive-catchlight": "rgba(255, 255, 255, 0.16)",
+      "primitive-groove-shadow": "rgba(0, 0, 0, 0.55)",
+      "primitive-groove-highlight": "rgba(255, 255, 255, 0.05)",
+      "primitive-shadow-drop": "0 1px 1px -0.5px rgba(0, 0, 0, 0.6), 0 2px 4px -1px rgba(0, 0, 0, 0.4)",
+      "primitive-shadow-recess": "inset 0 2px 3px -1px rgba(0, 0, 0, 0.5)",
+      "primitive-control-face": "var(--primitive-frame-face)",
+      "primitive-field-face": "var(--primitive-frame-face)",
+      "primitive-well": "rgba(0, 0, 0, 0.35)",
+      "primitive-shadow-well": "inset 0 1px 2px 0 rgba(0, 0, 0, 0.45)",
+      "primitive-tint-hover": "rgba(255, 255, 255, 0.06)",
+      "primitive-tint-press": "rgba(0, 0, 0, 0.2)",
+      "primitive-footer": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, white)",
+      "primitive-overlay-face": "color-mix(in srgb, var(--primitive-surface-overlay) 94%, white)",
+      "primitive-frame-face": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, white)",
+      "primitive-z-overlay": "100",
+      "primitive-z-popover": "130",
+      "primitive-z-toast": "140",
+      "primitive-backdrop": "rgba(0, 0, 0, 0.6)",
+      "primitive-motion-fast": "80ms",
+      "primitive-motion-fast-exit": "60ms",
+      "primitive-motion-moderate": "160ms",
+      "primitive-motion-moderate-exit": "120ms",
+      "primitive-motion-slow": "240ms",
+      "primitive-motion-slow-exit": "160ms",
+      "primitive-ease": "cubic-bezier(0.23, 1, 0.32, 1)"
+    }
+  },
+  "css": {
+    "@layer components": {
+      "[data-surface]": {
+        "--surface-tint": "transparent",
+        "border-width": "1px",
+        "border-style": "solid",
+        "border-color": "var(--surface-rim)",
+        "border-top-color": "var(--surface-rim-top)",
+        "background-color": "var(--surface-face)",
+        "background-image": "linear-gradient(var(--surface-tint), var(--surface-tint))",
+        "--tw-shadow": "var(--surface-depth)",
+        "box-shadow": "var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)"
+      },
+      "[data-surface=\"control\"]": {
+        "--surface-face": "var(--primitive-control-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"field\"]": {
+        "--surface-face": "var(--primitive-field-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"fill\"]": {
+        "--surface-face": "var(--primitive-control-solid)",
+        "--surface-rim": "color-mix(in srgb, var(--surface-face) 88%, black)",
+        "--surface-rim-top": "color-mix(in srgb, var(--surface-face) 80%, white)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"flat\"], [data-surface=\"toggle\"], [data-surface=\"toggle-fill\"]": {
+        "--surface-face": "transparent",
+        "--surface-rim": "transparent",
+        "--surface-rim-top": "transparent",
+        "--surface-depth": "0 0 #0000"
+      },
+      "[data-surface=\"toggle\"]:is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"])": {
+        "--surface-face": "var(--primitive-control-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"toggle-fill\"]:is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"])": {
+        "--surface-face": "var(--primitive-control-solid)",
+        "--surface-rim": "color-mix(in srgb, var(--surface-face) 88%, black)",
+        "--surface-rim-top": "color-mix(in srgb, var(--surface-face) 80%, white)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"well\"]": {
+        "--surface-face": "var(--primitive-well)",
+        "--surface-rim": "transparent",
+        "--surface-rim-top": "transparent",
+        "--surface-depth": "var(--primitive-shadow-well)"
+      },
+      "[data-surface=\"frame\"]": {
+        "--surface-face": "var(--primitive-frame-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "0 0 #0000"
+      },
+      "[data-surface=\"panel\"]": {
+        "--surface-face": "var(--primitive-surface-elevated)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-edge)",
+        "--surface-depth": "var(--primitive-shadow-raised)"
+      },
+      "[data-surface=\"overlay\"]": {
+        "--surface-face": "var(--primitive-overlay-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-edge)",
+        "--surface-depth": "var(--primitive-shadow-overlay)"
+      },
+      "[data-surface=\"modal\"]": {
+        "--surface-face": "var(--primitive-surface-elevated)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-edge)",
+        "--surface-depth": "var(--primitive-shadow-modal)"
+      },
+      "[data-surface=\"footer\"]": {
+        "--surface-face": "var(--primitive-footer)",
+        "--surface-rim": "transparent",
+        "--surface-rim-top": "transparent",
+        "--surface-depth": "0 0 #0000",
+        "border-width": "0",
+        "background-image": "linear-gradient(to bottom, var(--primitive-groove-shadow) 0 1px, var(--primitive-groove-highlight) 1px 2px)",
+        "background-size": "100% 2px",
+        "background-repeat": "no-repeat",
+        "background-position": "top"
+      },
+      "@media (hover: hover)": {
+        "[data-surface]:where(button, a[href], summary, label, [role=\"button\"], [role=\"tab\"], [role=\"combobox\"], [role=\"option\"], [role=\"menuitem\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):hover": {
+          "--surface-tint": "var(--primitive-tint-hover)"
+        },
+        ":is([data-surface=\"control\"], [data-surface=\"field\"]):is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):hover": {
+          "--surface-tint": "var(--primitive-tint-hover)"
+        }
+      },
+      ":is([data-surface=\"control\"], [data-surface=\"field\"]):is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"])": {
+        "--surface-tint": "var(--primitive-tint-press)",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "var(--primitive-shadow-recess)"
+      },
+      ":is([data-surface=\"control\"], [data-surface=\"field\"], [data-surface=\"fill\"], [data-surface=\"toggle\"], [data-surface=\"toggle-fill\"]):is([aria-expanded=\"true\"], [data-popup-open]):not(input, textarea)": {
+        "--surface-tint": "var(--primitive-tint-press)",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "var(--primitive-shadow-recess)"
+      },
+      ":is([data-surface=\"control\"], [data-surface=\"field\"], [data-surface=\"fill\"], [data-surface=\"toggle\"], [data-surface=\"toggle-fill\"]):where(button, a[href], summary, [role=\"button\"], [role=\"tab\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):active": {
+        "--surface-tint": "var(--primitive-tint-press)",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "var(--primitive-shadow-recess)"
+      },
+      "[data-surface=\"flat\"]:where(button, a[href], summary, [role=\"button\"], [role=\"tab\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):active": {
+        "--surface-tint": "var(--primitive-tint-press)"
+      },
+      "[data-surface]:is([aria-invalid=\"true\"], :has(> :is(input, textarea)[aria-invalid=\"true\"]))": {
+        "--surface-rim": "var(--primitive-destructive-border)",
+        "--surface-rim-top": "var(--primitive-destructive-border)"
+      },
+      "[data-surface][data-surface]:is(:disabled, [data-disabled], [aria-disabled=\"true\"])": {
+        "--surface-tint": "transparent",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "0 0 #0000"
+      },
+      "[data-groove]": {
+        "flex-shrink": "0",
+        "border-width": "0",
+        "background-image": "linear-gradient(var(--groove-direction, to bottom), var(--primitive-groove-shadow) 0 1px, var(--primitive-groove-highlight) 1px 2px)"
+      },
+      "[data-groove=\"horizontal\"]": {
+        "height": "2px"
+      },
+      "[data-groove=\"vertical\"]": {
+        "--groove-direction": "to right",
+        "width": "2px",
+        "align-self": "stretch"
+      },
+      "[data-carve]": {
+        "background-image": "linear-gradient(to bottom, var(--primitive-groove-shadow) 0 1px, var(--primitive-groove-highlight) 1px 2px)",
+        "background-repeat": "no-repeat",
+        "background-size": "100% 2px"
+      },
+      "[data-carve=\"top\"]": {
+        "background-position": "top"
+      },
+      "[data-carve=\"bottom\"]": {
+        "background-position": "bottom"
+      }
+    },
+    "@layer base": {
+      ":where([data-wensity-primitive])": {
+        "font-family": "var(--primitive-font-sans)"
+      }
+    },
+    "@utility scrollbar-hidden": {
+      "scrollbar-width": "none",
+      "-ms-overflow-style": "none",
+      "&::-webkit-scrollbar": {
+        "display": "none"
+      }
+    },
+    "@keyframes wensity-marquee-x": {
+      "from": {
+        "transform": "translate3d(0, 0, 0)"
+      },
+      "to": {
+        "transform": "translate3d(-50%, 0, 0)"
+      }
+    },
+    "@keyframes wensity-marquee-x-reverse": {
+      "from": {
+        "transform": "translate3d(-50%, 0, 0)"
+      },
+      "to": {
+        "transform": "translate3d(0, 0, 0)"
+      }
+    },
+    "@keyframes wensity-morph-rot-cw": {
+      "from": {
+        "transform": "rotate(0deg)"
+      },
+      "to": {
+        "transform": "rotate(360deg)"
+      }
+    },
+    "@keyframes wensity-morph-rot-ccw": {
+      "from": {
+        "transform": "rotate(0deg)"
+      },
+      "to": {
+        "transform": "rotate(-360deg)"
+      }
+    }
+  },
+  "docs": "Free Wensity component. Installs to @components/wensity/typing-animation.tsx. For Pro components and updates, use pnpm dlx wensity@latest add typing-animation.",
+  "categories": [
+    "Text Animations",
+    "wensity",
+    "free"
+  ],
+  "meta": {
+    "wensity": {
+      "slug": "typing-animation",
+      "access": "free",
+      "category": "Text Animations",
+      "kind": "component",
+      "componentUrl": "https://ui.wensity.com/components/typing-animation",
+      "shadcnUrl": "https://ui.wensity.com/r/typing-animation",
+      "cliInstall": "pnpm dlx wensity@latest add typing-animation"
+    }
+  }
+}

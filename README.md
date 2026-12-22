@@ -69,6 +69,8 @@ npx shadcn@latest add @wensity/wensity-base
 - `underline-animation` - Underline Animation
 - `count-up-animation` - Count Up Animation
 - `text-scramble` - Text Scramble
+- `typing-animation` - Typing Animation
+- `handwriting-animation` - Handwriting Animation
 - `button` - Button
 - `button-group` - Button Group
 - `input` - Input

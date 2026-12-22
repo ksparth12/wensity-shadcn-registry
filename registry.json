@@ -2,7 +2,7 @@
   "$schema": "https://ui.shadcn.com/schema/registry.json",
   "name": "wensity",
   "homepage": "https://ui.wensity.com",
-  "count": 103,
+  "count": 105,
   "items": [
     {
       "name": "font-inter",
@@ -866,6 +866,42 @@
         "kind": "component",
         "componentUrl": "https://ui.wensity.com/components/text-scramble",
         "cliInstall": "pnpm dlx wensity@latest add text-scramble"
+      }
+    },
+    {
+      "name": "typing-animation",
+      "type": "registry:block",
+      "title": "Typing Animation",
+      "description": "A typing animation that types and deletes phrases, or streams AI text in by word.",
+      "categories": [
+        "Text Animations",
+        "wensity",
+        "free"
+      ],
+      "dependencies": [],
+      "href": "https://raw.githubusercontent.com/ksparth12/wensity-shadcn-registry/main/typing-animation.json",
+      "meta": {
+        "kind": "component",
+        "componentUrl": "https://ui.wensity.com/components/typing-animation",
+        "cliInstall": "pnpm dlx wensity@latest add typing-animation"
+      }
+    },
+    {
+      "name": "handwriting-animation",
+      "type": "registry:block",
+      "title": "Handwriting Animation",
+      "description": "A handwriting animation that writes any word in one cursive line, like a pen.",
+      "categories": [
+        "Text Animations",
+        "wensity",
+        "free"
+      ],
+      "dependencies": [],
+      "href": "https://raw.githubusercontent.com/ksparth12/wensity-shadcn-registry/main/handwriting-animation.json",
+      "meta": {
+        "kind": "component",
+        "componentUrl": "https://ui.wensity.com/components/handwriting-animation",
+        "cliInstall": "pnpm dlx wensity@latest add handwriting-animation"
       }
     },
     {

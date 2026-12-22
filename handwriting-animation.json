@@ -1,0 +1,493 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+  "name": "handwriting-animation",
+  "type": "registry:block",
+  "title": "Handwriting Animation",
+  "description": "Handwriting Animation is a free React handwriting animation that writes any word or short phrase stroke by stroke in cursive, like a pen signing. Lowercase letters join into one continuous SVG line, drawn from a single-line alphabet built into the component, with no font file and no dependencies.",
+  "author": "Wensity <hey@wensity.com>",
+  "dependencies": [
+    "clsx",
+    "tailwind-merge"
+  ],
+  "registryDependencies": [],
+  "files": [
+    {
+      "path": "registry/wensity/lib/utils.ts",
+      "type": "registry:lib",
+      "target": "@lib/utils.ts",
+      "content": "import { type ClassValue, clsx } from \"clsx\";\nimport { twMerge } from \"tailwind-merge\";\n\nexport function cn(...inputs: ClassValue[]) {\n  return twMerge(clsx(inputs));\n}\n"
+    },
+    {
+      "path": "registry/wensity/handwriting-animation.tsx",
+      "type": "registry:component",
+      "target": "@components/wensity/handwriting-animation.tsx",
+      "content": "\"use client\";\n\nimport * as React from \"react\";\nimport { cn } from \"@/lib/utils\";\n\nexport type HandwritingAnimationTrigger = \"view\" | \"mount\";\n\nexport interface HandwritingAnimationProps {\n  /** The word or short phrase to write. Letters, digits and . , ! ? ' - are drawn. */\n  text: string;\n  /** Seconds to write the whole text. Default: 2.6. */\n  duration?: number;\n  /** Seconds to wait before the pen starts. Default: 0. */\n  delay?: number;\n  /** Line thickness in px at a 100px font size. It scales with the text. Default: 2.4. */\n  strokeWidth?: number;\n  /** Lean of the writing in degrees. Default: 10. */\n  slant?: number;\n  /** Start when scrolled into view, or on load. Default: `\"view\"`. */\n  trigger?: HandwritingAnimationTrigger;\n  /** Write it again every time it scrolls back into view. Default: false. */\n  replayOnView?: boolean;\n  /** Hold the finished writing, fade it out and write it again. Default: false. */\n  loop?: boolean;\n  /** Seconds the finished writing stays before a loop starts over. Default: 2.2. */\n  loopDelay?: number;\n  /** Called each time the last stroke is finished. */\n  onComplete?: () => void;\n  /** Outer element tag. Default: `\"span\"`. */\n  as?: keyof React.JSX.IntrinsicElements;\n  /** Tailwind classes for the host: font size sets the size, text colour the ink. */\n  className?: string;\n  /** Inline styles for the host, for example a `color` for the ink. */\n  style?: React.CSSProperties;\n}\n\n/**\n * The alphabet: one pen line per letter, on a grid where the baseline is y 0\n * and the x-height is 100. Every lowercase letter starts and ends at the same\n * joining point, so letters chain into one unbroken path.\n *\n * Options: `lead` is the number of entry curves dropped when the pen starts on\n * that letter, `hi` the number replaced when the letter before ends at the top\n * (b, o, r, v, w), `tail` the exit curves dropped when the next letter joins\n * from the top, `flat` a level arrival for round letters, `dip` a join that\n * sags first so the loop of an e closes, `solo` a letter\n * nothing joins into, `exit: \"none\"` a letter the pen lifts after, and `extra`\n * the strokes added once the word is written (dots and crosses).\n */\ntype GlyphOptions = {\n  lead?: number;\n  hi?: number;\n  tail?: number;\n  flat?: 1;\n  dip?: 1;\n  solo?: 1;\n  exit?: \"none\";\n  extra?: string[];\n};\ntype Glyph = [advance: number, path: string, options?: GlyphOptions];\n\n/** Shared openings: the round bowl, the tall loop, the short upstroke, the descender loop. */\nconst BOWL = \"M0,-32 C3,-42 6,-52 7,-62 C8,-84 19,-100 33,-100 C42,-100 48,-93 53,-82 C48,-93 42,-100 33,-100 C18,-100 6,-78 6,-50\";\nconst LOOP = \"M0,-32 C9,-60 32,-150 32,-190 C32,-225 13,-225 13,-195\";\nconst STEM = \"M0,-32 C7,-50 18,-78 22,-100\";\nconst DESC = \"C60,96 46,108 33,108 C19,108 11,96 15,82 C22,56 74,10 93,-32\";\n\nconst GLYPHS: Record<string, Glyph> = {\n  a: [93, `${BOWL} C6,-22 16,0 31,0 C48,0 60,-40 60,-92 L60,-28 C60,2 76,8 93,-32`, { lead: 3, flat: 1 }],\n  b: [86, `${LOOP} L13,-30 C13,-6 22,0 33,0 C50,0 56,-44 54,-92 C61,-84 74,-84 86,-92`, { lead: 2, tail: 1 }],\n  c: [65, `${BOWL} C6,-20 17,0 35,0 C48,0 58,-14 65,-32`, { lead: 3, flat: 1 }],\n  d: [93, `${BOWL} C6,-22 16,0 31,0 C48,0 60,-40 60,-92 L60,-210 L60,-28 C60,2 76,8 93,-32`, { lead: 3, flat: 1 }],\n  e: [65, \"M0,-32 C7,-48 48,-56 48,-78 C48,-93 41,-100 32,-100 C17,-100 7,-78 7,-50 C7,-20 19,0 35,0 C48,0 58,-14 65,-32\", { lead: 0, hi: 1, dip: 1 }],\n  f: [48, `${LOOP} L13,66 C13,104 35,100 35,66 C35,34 24,4 13,-6 C26,-6 39,-14 48,-32`, { lead: 2 }],\n  g: [93, `${BOWL} C6,-22 16,0 31,0 C48,0 60,-40 60,-92 L60,56 ${DESC}`, { lead: 3, flat: 1 }],\n  h: [89, `${LOOP} L13,0 C13,-56 22,-100 37,-100 C50,-100 56,-86 56,-64 L56,-28 C56,2 73,8 89,-32`, { lead: 2 }],\n  i: [56, `${STEM} L22,-28 C22,2 39,8 56,-32`, { lead: 1, extra: [\"M24,-142 L25,-140\"] }],\n  j: [56, `${STEM} L22,56 C22,96 9,108 -4,108 C-19,108 -26,96 -22,82 C-15,56 37,10 56,-32`, { lead: 1, extra: [\"M24,-142 L25,-140\"] }],\n  k: [84, `${LOOP} L13,0 C13,-56 24,-100 39,-100 C52,-100 54,-78 43,-68 C35,-61 26,-58 19,-58 C37,-56 46,-40 48,-24 C50,2 67,6 84,-32`, { lead: 2 }],\n  l: [46, `${LOOP} L13,-28 C13,2 30,8 46,-32`, { lead: 2 }],\n  m: [134, `${STEM} L22,0 C22,-56 30,-100 43,-100 C56,-100 61,-86 61,-64 L61,0 C61,-56 69,-100 82,-100 C95,-100 100,-86 100,-64 L100,-28 C100,2 117,8 134,-32`, { lead: 1 }],\n  n: [99, `${STEM} L22,0 C22,-56 32,-100 46,-100 C60,-100 65,-86 65,-64 L65,-28 C65,2 82,8 99,-32`, { lead: 1 }],\n  o: [84, `${BOWL} C6,-22 18,0 33,0 C47,0 60,-22 60,-50 C60,-64 58,-74 53,-82 C59,-70 73,-80 84,-94`, { lead: 3, flat: 1, tail: 1 }],\n  p: [91, `${STEM} L22,100 L22,-40 C22,-80 32,-100 46,-100 C61,-100 71,-80 71,-52 C71,-22 60,0 45,0 C35,0 28,-4 22,-12 C37,6 73,6 91,-32`, { lead: 1 }],\n  q: [97, `${BOWL} C6,-22 16,0 31,0 C48,0 60,-40 60,-92 L60,72 C60,104 74,104 78,76 C82,40 80,0 97,-32`, { lead: 3, flat: 1 }],\n  r: [67, `${STEM} L22,0 C22,-58 30,-98 48,-98 C56,-98 61,-94 67,-86`, { lead: 1, tail: 1 }],\n  s: [74, \"M0,-32 C9,-54 24,-84 32,-102 C35,-84 56,-58 54,-30 C52,-8 32,2 13,-10 C28,4 54,10 74,-32\", { lead: 1 }],\n  t: [56, \"M0,-32 C7,-56 20,-120 22,-170 L22,-28 C22,2 39,8 56,-32\", { lead: 1, extra: [\"M2,-102 L46,-106\"] }],\n  u: [95, `${STEM} L22,-40 C22,-10 30,0 41,0 C54,0 61,-24 61,-60 L61,-100 L61,-28 C61,2 78,8 95,-32`, { lead: 1 }],\n  v: [89, `${STEM} C24,-50 30,0 41,0 C52,0 60,-50 63,-98 C71,-88 80,-86 89,-94`, { lead: 1, tail: 1 }],\n  w: [117, `${STEM} L22,-40 C22,-10 28,0 39,0 C50,0 56,-24 56,-60 L56,-96 L56,-40 C56,-10 61,0 73,0 C84,0 91,-40 91,-96 C99,-86 108,-86 117,-94`, { lead: 1, tail: 1 }],\n  x: [82, \"M0,-32 C6,-64 11,-100 22,-100 C41,-100 37,0 56,0 C67,0 74,-14 82,-32\", { lead: 0, hi: 1, extra: [\"M58,-100 L17,0\"] }],\n  y: [95, `${STEM} L22,-40 C22,-10 30,0 41,0 C54,0 61,-24 61,-60 L61,-100 L61,56 C61,96 48,108 35,108 C20,108 13,96 17,82 C24,56 76,10 95,-32`, { lead: 1 }],\n  z: [84, \"M0,-32 C5,-56 8,-80 11,-96 C26,-102 43,-94 58,-100 L13,-4 C32,-10 46,8 63,0 C73,-5 78,-18 84,-32\", { lead: 1 }],\n\n  A: [115, \"M74,-170 C67,-188 56,-196 45,-196 C20,-196 6,-152 6,-100 C6,-44 20,0 41,0 C67,0 82,-70 82,-196 L82,-28 C82,2 99,8 115,-32\", { solo: 1 }],\n  B: [117, \"M20,-196 L20,0 L20,-186 C37,-204 76,-202 76,-152 C76,-116 48,-104 28,-104 C58,-104 86,-90 86,-52 C86,-14 54,4 26,-8 C48,6 89,8 117,-32\", { solo: 1 }],\n  C: [93, \"M78,-168 C71,-190 56,-200 43,-200 C19,-200 6,-150 6,-100 C6,-44 20,0 46,0 C67,0 82,-14 93,-32\", { solo: 1 }],\n  D: [115, \"M24,-192 L24,0 C71,4 100,-40 100,-102 C100,-166 58,-208 4,-178\", { solo: 1, exit: \"none\" }],\n  E: [91, \"M76,-172 C67,-194 50,-200 37,-200 C17,-200 7,-176 7,-154 C7,-122 28,-106 48,-106 C22,-106 4,-82 4,-52 C4,-18 22,0 46,0 C67,0 80,-14 91,-32\", { solo: 1 }],\n  F: [74, \"M91,-200 C73,-186 50,-202 32,-194 L32,-30 C32,-8 20,2 6,-8\", { solo: 1, exit: \"none\", extra: [\"M17,-104 L65,-108\"] }],\n  G: [117, \"M80,-168 C73,-190 58,-200 43,-200 C19,-200 6,-150 6,-100 C6,-44 20,0 45,0 C69,0 84,-34 84,-92 L84,-28 C84,2 100,8 117,-32\", { solo: 1, extra: [\"M56,-92 L99,-94\"] }],\n  H: [112, \"M19,-198 L19,0 L19,-100 L78,-104 L78,-198 L78,-28 C78,2 95,8 112,-32\", { solo: 1 }],\n  I: [54, \"M6,-196 L41,-198 L23,-197 L23,-1 L5,0 L43,-2\", { solo: 1, exit: \"none\" }],\n  J: [87, \"M17,-196 L74,-198 L54,-197 L54,56 C54,96 41,108 28,108 C13,108 6,96 9,82 C17,56 69,10 87,-32\", { solo: 1 }],\n  K: [97, \"M19,-198 L19,0 L19,-92 C37,-120 61,-170 76,-198 C61,-170 37,-120 24,-100 C43,-90 60,-52 63,-28 C63,2 80,8 97,-32\", { solo: 1 }],\n  L: [82, \"M20,-198 L20,-28 C20,6 56,10 82,-32\", { solo: 1 }],\n  M: [134, \"M19,-196 L19,0 L19,-120 C19,-170 28,-198 43,-198 C56,-198 60,-180 60,-150 L60,0 L60,-120 C60,-170 69,-198 84,-198 C97,-198 100,-180 100,-150 L100,-28 C100,2 117,8 134,-32\", { solo: 1 }],\n  N: [100, \"M19,-196 L19,0 L19,-120 C19,-170 30,-198 46,-198 C61,-198 67,-180 67,-150 L67,-28 C67,2 84,8 100,-32\", { solo: 1 }],\n  O: [104, \"M52,-196 C26,-200 6,-156 6,-100 C6,-44 22,0 46,0 C73,0 89,-46 89,-104 C89,-160 74,-196 52,-196 C43,-190 37,-166 56,-160 C65,-158 73,-162 78,-170\", { solo: 1, exit: \"none\" }],\n  P: [87, \"M22,-190 L22,0 L22,-184 C43,-204 84,-200 84,-150 C84,-106 48,-94 15,-104\", { solo: 1, exit: \"none\" }],\n  Q: [108, \"M52,-196 C26,-200 6,-156 6,-100 C6,-44 22,0 46,0 C73,0 89,-46 89,-104 C89,-160 74,-196 52,-196\", { solo: 1, exit: \"none\", extra: [\"M50,-36 C65,-20 84,4 104,2\"] }],\n  R: [100, \"M20,-196 L20,0 L20,-188 C41,-204 82,-200 82,-150 C82,-108 48,-98 24,-100 C46,-92 61,-54 67,-28 C67,2 84,8 100,-32\", { solo: 1 }],\n  S: [97, \"M76,-170 C69,-192 54,-200 41,-200 C20,-200 9,-180 9,-156 C9,-124 32,-112 46,-102 C65,-90 84,-76 84,-48 C84,-18 63,0 41,0 C24,0 11,-10 6,-30\", { solo: 1, exit: \"none\" }],\n  T: [78, \"M4,-190 C22,-204 56,-186 91,-200 C74,-192 60,-196 46,-195 L46,-30 C46,-8 35,2 20,-8\", { solo: 1, exit: \"none\" }],\n  U: [115, \"M17,-198 L17,-70 C17,-20 32,0 50,0 C69,0 82,-24 82,-70 L82,-198 L82,-28 C82,2 99,8 115,-32\", { solo: 1 }],\n  V: [91, \"M9,-196 C28,-130 41,-40 48,0 C58,-60 74,-150 89,-196\", { solo: 1, exit: \"none\" }],\n  W: [134, \"M7,-196 C20,-130 30,-40 37,0 C45,-50 58,-120 67,-160 C74,-110 87,-40 97,0 C104,-60 117,-150 128,-196\", { solo: 1, exit: \"none\" }],\n  X: [97, \"M11,-198 L86,0\", { solo: 1, exit: \"none\", extra: [\"M86,-198 L11,0\"] }],\n  Y: [108, \"M17,-196 L17,-130 C17,-100 30,-88 45,-88 C61,-88 74,-104 74,-140 L74,-196 L74,56 C74,96 61,108 48,108 C33,108 26,96 30,82 C37,56 89,10 108,-32\", { solo: 1 }],\n  Z: [112, \"M11,-196 C33,-200 61,-190 86,-198 L9,-2 C37,-10 65,6 89,-2 C99,-8 106,-20 112,-32\", { solo: 1 }],\n\n  0: [97, \"M46,-200 C20,-200 7,-150 7,-100 C7,-46 22,0 46,0 C71,0 86,-46 86,-100 C86,-150 73,-200 46,-200\", { solo: 1, exit: \"none\" }],\n  1: [71, \"M13,-150 L46,-200 L46,0\", { solo: 1, exit: \"none\" }],\n  2: [99, \"M11,-150 C13,-180 30,-200 48,-200 C71,-200 84,-182 84,-156 C84,-110 28,-50 9,0 L87,0\", { solo: 1, exit: \"none\" }],\n  3: [97, \"M11,-170 C20,-190 35,-200 48,-200 C69,-200 82,-184 82,-158 C82,-126 61,-106 39,-106 C65,-106 86,-88 86,-54 C86,-20 67,0 45,0 C28,0 15,-10 7,-30\", { solo: 1, exit: \"none\" }],\n  4: [102, \"M93,-58 L7,-58 L65,-200 L65,0\", { solo: 1, exit: \"none\" }],\n  5: [99, \"M82,-198 L24,-200 L17,-108 C30,-122 43,-126 52,-124 C74,-120 87,-96 87,-64 C87,-24 67,0 43,0 C26,0 13,-10 7,-30\", { solo: 1, exit: \"none\" }],\n  6: [97, \"M74,-196 C37,-170 9,-120 9,-62 C9,-22 26,0 48,0 C71,0 86,-22 86,-58 C86,-94 71,-116 48,-116 C26,-116 11,-92 10,-66\", { solo: 1, exit: \"none\" }],\n  7: [93, \"M9,-198 L87,-198 C65,-140 43,-70 35,0\", { solo: 1, exit: \"none\" }],\n  8: [99, \"M48,-104 C28,-112 15,-130 15,-152 C15,-180 30,-200 48,-200 C67,-200 82,-180 82,-152 C82,-130 69,-112 48,-104 C24,-94 7,-76 7,-50 C7,-20 24,0 48,0 C73,0 89,-20 89,-50 C89,-76 73,-94 48,-104\", { solo: 1, exit: \"none\" }],\n  9: [97, \"M84,-140 C84,-176 69,-200 46,-200 C24,-200 9,-178 9,-142 C9,-106 24,-86 46,-86 C69,-86 84,-110 84,-142 C86,-80 65,-20 30,0\", { solo: 1, exit: \"none\" }],\n\n  \".\": [32, \"M13,-4 L14,-2\", { solo: 1, exit: \"none\" }],\n  \",\": [32, \"M15,-6 C17,6 13,20 6,30\", { solo: 1, exit: \"none\" }],\n  \"!\": [37, \"M17,-200 L17,-54\", { solo: 1, exit: \"none\", extra: [\"M17,-4 L18,-2\"] }],\n  \"?\": [89, \"M9,-158 C13,-186 30,-200 45,-200 C65,-200 78,-184 78,-160 C78,-120 43,-110 43,-56\", { solo: 1, exit: \"none\", extra: [\"M43,-4 L44,-2\"] }],\n  \"'\": [28, \"M13,-200 L11,-160\", { solo: 1, exit: \"none\" }],\n  \"-\": [60, \"M9,-70 L48,-72\", { solo: 1, exit: \"none\" }],\n};\n\n/** Strokes start unseen. The pen effect is the only thing that changes these. */\nconst HIDDEN_STROKE: React.CSSProperties = {\n  strokeDasharray: \"1 1\",\n  strokeDashoffset: 1,\n  visibility: \"hidden\",\n};\n\ntype Point = [number, number];\n/** One drawn path: a stretch of a stroke, from and to in units along it. */\ntype Piece = { d: string; from: number; to: number; weight: number };\n/**\n * One pen-down to pen-up line. `lengths` and `times` are matching tables: how\n * far the pen has travelled, and how long that took, at each sample.\n */\ntype Stroke = { pieces: Piece[]; lengths: number[]; times: number[]; length: number; time: number };\ntype Word = { strokes: Stroke[]; minX: number; width: number };\n\n/** Drawing box in glyph units, tall enough for loops and descenders. */\nconst BOX_TOP = -250;\nconst BOX_BOTTOM = 130;\nconst BOX_HEIGHT = BOX_BOTTOM - BOX_TOP;\n/** Height of that box in em, which puts the x-height near a third of the font size. */\nconst BOX_EM = 1.3;\nconst UNITS_PER_EM = BOX_HEIGHT / BOX_EM;\n\n/** Samples per curve when measuring length and bend. */\nconst SAMPLES = 12;\n/** The pen runs up to this fast on straights and no slower than this in tight turns. */\nconst SPEED_MAX = 1.3;\nconst SPEED_MIN = 0.55;\n/** How much a bend slows the pen. */\nconst BEND_DRAG = 9;\n/** Distance over which the pen gets up to speed after landing, and slows before lifting. */\nconst LAND = 40;\n/** A stroke thins to this share of its width over TAPER units at each end, in steps. */\nconst TAPER = 24;\nconst TAPER_WEIGHTS = [0.6, 0.7, 0.8, 0.9];\n/** Dots are near zero length, so they are timed as a short stroke and drawn a little bolder. */\nconst DOT_LENGTH = 12;\nconst DOT_TIME = 22;\nconst DOT_WEIGHT = 1.15;\n/** Pause for lifting the pen, in ms: inside a word and between words. */\nconst LIFT_MS = 90;\nconst WORD_LIFT_MS = 180;\n/** Loop timing in ms: the fade out, then a blank beat before the pen returns. */\nconst FADE_MS = 400;\nconst REST_MS = 350;\n\nconst parsed = new Map<string, Point[]>();\n\n/** Reads a path of M, L and C commands into a start point plus cubic triples. */\nfunction parsePath(d: string): Point[] {\n  const hit = parsed.get(d);\n  if (hit) return hit;\n  const tokens = d.match(/[MLC]|-?\\d*\\.?\\d+/g) ?? [];\n  const points: Point[] = [];\n  let i = 0;\n  let command = \"M\";\n  let x = 0;\n  let y = 0;\n  const next = () => Number(tokens[i++]);\n  while (i < tokens.length) {\n    if (/[MLC]/.test(tokens[i])) command = tokens[i++];\n    if (command === \"M\") {\n      x = next();\n      y = next();\n      points.push([x, y]);\n    } else if (command === \"L\") {\n      const nx = next();\n      const ny = next();\n      points.push(\n        [x + (nx - x) / 3, y + (ny - y) / 3],\n        [x + ((nx - x) * 2) / 3, y + ((ny - y) * 2) / 3],\n        [nx, ny],\n      );\n      x = nx;\n      y = ny;\n    } else {\n      const c = [next(), next(), next(), next(), next(), next()];\n      points.push([c[0], c[1]], [c[2], c[3]], [c[4], c[5]]);\n      x = c[4];\n      y = c[5];\n    }\n  }\n  parsed.set(d, points);\n  return points;\n}\n\nfunction direction(from: Point, to: Point): Point {\n  const dx = to[0] - from[0];\n  const dy = to[1] - from[1];\n  const length = Math.hypot(dx, dy) || 1;\n  return [dx / length, dy / length];\n}\n\nfunction mix(a: Point, b: Point, t: number): Point {\n  return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];\n}\n\n/** The part of one cubic between t = from and t = to, as a cubic. */\nfunction cutCubic(p0: Point, p1: Point, p2: Point, p3: Point, from: number, to: number): Point[] {\n  const left = (a: Point, b: Point, c: Point, d: Point, t: number): Point[] => {\n    const ab = mix(a, b, t);\n    const bc = mix(b, c, t);\n    const cd = mix(c, d, t);\n    const abc = mix(ab, bc, t);\n    return [a, ab, abc, mix(abc, mix(bc, cd, t), t)];\n  };\n  // Keep the start up to `to`, flip it, keep up to the old `from`, flip back.\n  const head = left(p0, p1, p2, p3, to);\n  if (from <= 0) return head;\n  const flipped = left(head[3], head[2], head[1], head[0], 1 - from / to);\n  return [flipped[3], flipped[2], flipped[1], flipped[0]];\n}\n\nconst fixed = (point: Point) => `${point[0].toFixed(1)} ${point[1].toFixed(1)}`;\n\n/**\n * Measures one pen line and cuts it into drawn pieces: thin steps at each end,\n * so the line reads as a pen landing and lifting, and the full-width middle.\n */\nfunction buildStroke(p: Point[]): Stroke {\n  const xs = [p[0][0]];\n  const ys = [p[0][1]];\n  const lengths = [0];\n  for (let i = 0; i + 3 < p.length; i += 3) {\n    const [a, b, c, d] = [p[i], p[i + 1], p[i + 2], p[i + 3]];\n    for (let step = 1; step <= SAMPLES; step++) {\n      const t = step / SAMPLES;\n      const u = 1 - t;\n      const x = u * u * u * a[0] + 3 * u * u * t * b[0] + 3 * u * t * t * c[0] + t * t * t * d[0];\n      const y = u * u * u * a[1] + 3 * u * u * t * b[1] + 3 * u * t * t * c[1] + t * t * t * d[1];\n      const last = xs.length - 1;\n      lengths.push(lengths[last] + Math.hypot(x - xs[last], y - ys[last]));\n      xs.push(x);\n      ys.push(y);\n    }\n  }\n  const count = xs.length;\n  const length = lengths[count - 1];\n\n  // Pen speed: quick on straights, slower the tighter the line bends.\n  let speed = new Array<number>(count).fill(1);\n  for (let k = 1; k < count - 1; k++) {\n    const ax = xs[k] - xs[k - 1];\n    const ay = ys[k] - ys[k - 1];\n    const bx = xs[k + 1] - xs[k];\n    const by = ys[k + 1] - ys[k];\n    const span = (Math.hypot(ax, ay) + Math.hypot(bx, by)) / 2;\n    const bend = span > 1e-6 ? Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by)) / span : 0;\n    speed[k] = Math.min(SPEED_MAX, Math.max(SPEED_MIN, SPEED_MAX - BEND_DRAG * bend));\n  }\n  if (count > 2) {\n    speed[0] = speed[1];\n    speed[count - 1] = speed[count - 2];\n  }\n  // Smooth twice so the pen eases into a turn instead of braking at it.\n  for (let pass = 0; pass < 2; pass++) {\n    speed = speed.map((_, k) => {\n      let sum = 0;\n      let taken = 0;\n      for (let j = Math.max(0, k - 2); j <= Math.min(count - 1, k + 2); j++) {\n        sum += speed[j];\n        taken++;\n      }\n      return sum / taken;\n    });\n  }\n  const times = [0];\n  for (let k = 1; k < count; k++) {\n    const middle = (lengths[k] + lengths[k - 1]) / 2;\n    const landing = 0.6 + 0.4 * Math.min(1, middle / LAND, (length - middle) / LAND);\n    const pace = ((speed[k] + speed[k - 1]) / 2) * landing;\n    times.push(times[k - 1] + (lengths[k] - lengths[k - 1]) / pace);\n  }\n  const isDot = length < DOT_LENGTH;\n  const time = Math.max(times[count - 1], DOT_TIME);\n\n  /** Curve index and t at a distance along the line. */\n  const locate = (distance: number): [number, number] => {\n    if (distance <= 0) return [0, 0];\n    if (distance >= length) return [(count - 1) / SAMPLES - 1, 1];\n    let k = 1;\n    while (lengths[k] < distance) k++;\n    const curve = Math.floor((k - 1) / SAMPLES);\n    const step = (k - 1) % SAMPLES;\n    const within = (distance - lengths[k - 1]) / (lengths[k] - lengths[k - 1] || 1);\n    return [curve, (step + within) / SAMPLES];\n  };\n  const slice = (from: number, to: number) => {\n    const [firstCurve, firstT] = locate(from);\n    const [lastCurve, lastT] = locate(to);\n    let d = \"\";\n    for (let curve = firstCurve; curve <= lastCurve; curve++) {\n      const a = curve === firstCurve ? firstT : 0;\n      const b = curve === lastCurve ? lastT : 1;\n      if (b - a < 1e-4) continue;\n      const i = curve * 3;\n      const part = cutCubic(p[i], p[i + 1], p[i + 2], p[i + 3], a, b);\n      if (!d) d = `M${fixed(part[0])}`;\n      d += `C${fixed(part[1])} ${fixed(part[2])} ${fixed(part[3])}`;\n    }\n    return d;\n  };\n\n  const pieces: Piece[] = [];\n  const add = (from: number, to: number, weight: number) => {\n    const d = slice(from, to);\n    if (d) pieces.push({ d, from, to, weight });\n  };\n  if (isDot) {\n    add(0, length, DOT_WEIGHT);\n  } else {\n    const taper = Math.min(TAPER, length * 0.22);\n    const step = taper / TAPER_WEIGHTS.length;\n    TAPER_WEIGHTS.forEach((weight, index) => add(index * step, (index + 1) * step, weight));\n    add(taper, length - taper, 1);\n    TAPER_WEIGHTS.forEach((_, index) => {\n      const weight = TAPER_WEIGHTS[TAPER_WEIGHTS.length - 1 - index];\n      add(length - taper + index * step, length - taper + (index + 1) * step, weight);\n    });\n  }\n  return { pieces, lengths, times, length, time };\n}\n\nconst layouts = new Map<string, Word | null>();\n\n/** A word's layout, kept so a replay, a loop or a repeated word is not measured twice. */\nfunction layoutWord(word: string, slant: number): Word | null {\n  const key = `${slant}:${word}`;\n  if (layouts.has(key)) return layouts.get(key) ?? null;\n  if (layouts.size > 200) layouts.clear();\n  const laidOut = measureWord(word, slant);\n  layouts.set(key, laidOut);\n  return laidOut;\n}\n\n/** Chains the letters of one word into pen lines, then leans and measures them. */\nfunction measureWord(word: string, slant: number): Word | null {\n  const lines: Point[][] = [];\n  const extras: Point[][] = [];\n  let pen: Point[] | null = null;\n  /** Exit flick of a top-ending letter, held back until the next letter is known. */\n  let tail: Point[] | null = null;\n  let x = 0;\n\n  const lift = () => {\n    if (!pen) return;\n    if (tail) pen.push(...tail);\n    if (pen.length > 1) lines.push(pen);\n    pen = null;\n    tail = null;\n  };\n\n  for (const char of word) {\n    const glyph = GLYPHS[char];\n    if (!glyph) continue;\n    const [advance, d, options = {}] = glyph;\n    const offset = x;\n    const points = parsePath(d).map(([px, py]): Point => [px + offset, py]);\n    const lead = options.lead ?? 0;\n    const hi = Math.max(1, options.hi ?? lead);\n    let body = points;\n    const line: Point[] | null = pen;\n\n    if (options.solo || !line) {\n      lift();\n      if (!options.solo) body = points.slice(lead * 3);\n      pen = [];\n    } else if (tail) {\n      // The last letter ended at the top: bridge to this letter's first real curve.\n      const held: Point[] = tail;\n      const from = line[line.length - 1];\n      const to = points[hi * 3];\n      let out = direction(from, held[0]);\n      // A level exit would sail over an e and leave it open: send the join down first.\n      const dip = Boolean(options.dip) && out[1] < 0.5;\n      if (dip) out = direction([0, 0], [out[0], out[1] + 2]);\n      const into: Point = options.flat ? [0.8, -0.6] : direction(points[hi * 3 - 1], to);\n      const reach = Math.hypot(to[0] - from[0], to[1] - from[1]) * (dip ? 0.6 : 0.4);\n      line.push(\n        [from[0] + out[0] * reach, from[1] + out[1] * reach],\n        [to[0] - into[0] * reach, to[1] - into[1] * reach],\n      );\n      body = points.slice(hi * 3);\n      tail = null;\n    } else {\n      body = points.slice(1);\n    }\n\n    if (options.tail) {\n      tail = body.slice(body.length - options.tail * 3);\n      body = body.slice(0, body.length - options.tail * 3);\n    }\n    (pen as Point[]).push(...body);\n    for (const extra of options.extra ?? []) {\n      extras.push(parsePath(extra).map(([px, py]): Point => [px + offset, py]));\n    }\n    if (options.exit === \"none\") lift();\n    x += advance;\n  }\n  lift();\n  if (lines.length === 0) return null;\n\n  const lean = Math.tan((slant * Math.PI) / 180);\n  let minX = Infinity;\n  let maxX = -Infinity;\n  const strokes = [...lines, ...extras].map((raw) => {\n    const leaned = raw.map(([px, py]): Point => {\n      const lx = px - py * lean;\n      minX = Math.min(minX, lx);\n      maxX = Math.max(maxX, lx);\n      return [lx, py];\n    });\n    return buildStroke(leaned);\n  });\n  return { strokes, minX, width: maxX - minX };\n}\n\n/** Plain letters only: accents come off, curly quotes and long dashes become plain ones. */\nfunction cleanText(text: string) {\n  return text\n    .normalize(\"NFD\")\n    .replace(/[\\u0300-\\u036f]/g, \"\")\n    .replace(/[\\u2018\\u2019]/g, \"'\")\n    .replace(/[\\u2013\\u2014]/g, \"-\");\n}\n\n/** When each stroke starts and how long it takes, as shares of the whole duration. */\nfunction buildSchedule(words: Word[], seconds: number) {\n  const total = Math.max(0.05, seconds) * 1000;\n  const lifts: number[] = [];\n  let liftSum = 0;\n  let timeSum = 0;\n  words.forEach((word, wordIndex) => {\n    word.strokes.forEach((stroke, strokeIndex) => {\n      const lift = strokeIndex > 0 ? LIFT_MS : wordIndex > 0 ? WORD_LIFT_MS : 0;\n      lifts.push(lift);\n      liftSum += lift;\n      timeSum += stroke.time;\n    });\n  });\n  // On a short duration the pauses shrink before the writing gets rushed.\n  const liftScale = liftSum > total * 0.3 ? (total * 0.3) / liftSum : 1;\n  const perUnit = (total - liftSum * liftScale) / (timeSum || 1);\n  const spans: Array<{ start: number; span: number }> = [];\n  let clock = 0;\n  let index = 0;\n  for (const word of words) {\n    for (const stroke of word.strokes) {\n      clock += lifts[index++] * liftScale;\n      const span = stroke.time * perUnit;\n      spans.push({ start: clock / total, span: span / total });\n      clock += span;\n    }\n  }\n  return spans;\n}\n\n/** How far along a stroke the pen is, after a share (0 to 1) of its time. */\nfunction travelled(stroke: Stroke, share: number) {\n  if (share <= 0) return 0;\n  if (share >= 1) return stroke.length;\n  const target = share * stroke.time;\n  const { times, lengths } = stroke;\n  let low = 0;\n  let high = times.length - 1;\n  while (high - low > 1) {\n    const middle = (low + high) >> 1;\n    if (times[middle] <= target) low = middle;\n    else high = middle;\n  }\n  const within = (target - times[low]) / (times[high] - times[low] || 1);\n  return lengths[low] + (lengths[high] - lengths[low]) * Math.min(1, within);\n}\n\n/**\n * HandwritingAnimation\n *\n * Writes a word or short phrase in cursive, stroke by stroke. Each word is one\n * unbroken pen line built from a single-line alphabet that ships in this file,\n * so there is no font to load. Dots and crosses land after the word, the way\n * a hand does it.\n *\n * - The pen slows in tight turns and runs on straights, and each line thins\n *   where the pen lands and lifts.\n * - Size follows the font size and the ink is `currentColor`.\n * - Screen readers get the plain text; the drawing is hidden from them.\n * - `prefers-reduced-motion` shows the finished writing at once.\n * - A loop pauses while it is off screen.\n */\nexport function HandwritingAnimation({\n  text,\n  duration = 2.6,\n  delay = 0,\n  strokeWidth = 2.4,\n  slant = 10,\n  trigger = \"view\",\n  replayOnView = false,\n  loop = false,\n  loopDelay = 2.2,\n  onComplete,\n  as = \"span\",\n  className,\n  style,\n}: HandwritingAnimationProps) {\n  const hostRef = React.useRef<HTMLElement | null>(null);\n  const inkRef = React.useRef<HTMLSpanElement | null>(null);\n  const visibleRef = React.useRef(true);\n  const resumeRef = React.useRef<(() => void) | null>(null);\n  /** True until the first writing on view, so changing an option does not write it again. */\n  const armedRef = React.useRef(true);\n\n  /** 0 keeps the page blank; each higher number is one writing run. */\n  const [run, setRun] = React.useState(trigger === \"mount\" ? 1 : 0);\n\n  const words = React.useMemo(\n    () =>\n      cleanText(text)\n        .split(/\\s+/)\n        .map((word) => layoutWord(word, slant))\n        .filter((word): word is Word => word !== null),\n    [text, slant],\n  );\n  const strokes = React.useMemo(() => words.flatMap((word) => word.strokes), [words]);\n  const schedule = React.useMemo(() => buildSchedule(words, duration), [words, duration]);\n\n  // Timing props are read through a ref, so changing one never restarts the pen.\n  const live = React.useRef({ schedule, duration, delay, loop, loopDelay, onComplete });\n  live.current = { schedule, duration, delay, loop, loopDelay, onComplete };\n\n  // --- Trigger -------------------------------------------------------------\n  React.useEffect(() => {\n    const host = hostRef.current;\n    const watch = (trigger === \"view\" || loop) && typeof IntersectionObserver !== \"undefined\";\n    if (!host || !watch) {\n      visibleRef.current = true;\n      setRun((current) => current || 1);\n      return;\n    }\n    if (trigger === \"mount\") setRun((current) => current || 1);\n\n    const observer = new IntersectionObserver(\n      ([entry]) => {\n        if (!entry) return;\n        visibleRef.current = entry.isIntersecting;\n        if (entry.isIntersecting) resumeRef.current?.();\n        if (trigger !== \"view\") return;\n        if (entry.intersectionRatio >= 0.35 && armedRef.current) {\n          armedRef.current = false;\n          setRun((current) => current + 1);\n          if (!replayOnView && !loop) observer.disconnect();\n        } else if (!entry.isIntersecting && replayOnView && !armedRef.current) {\n          armedRef.current = true;\n          setRun(0);\n        }\n      },\n      { threshold: [0, 0.35] },\n    );\n    observer.observe(host);\n    return () => {\n      observer.disconnect();\n      visibleRef.current = true;\n    };\n  }, [trigger, replayOnView, loop]);\n\n  // --- Pen -----------------------------------------------------------------\n  React.useEffect(() => {\n    const ink = inkRef.current;\n    // Read once per run, in document order, which is the order strokes are laid out in.\n    const paths = ink ? Array.from(ink.querySelectorAll<SVGPathElement>(\"path\")) : [];\n    /** Last state written per path (0 unseen, 1 part drawn, 2 done), to skip repeat writes. */\n    const states: number[] = [];\n\n    const draw = (progress: number) => {\n      const spans = live.current.schedule;\n      let index = 0;\n      strokes.forEach((stroke, strokeIndex) => {\n        const span = spans[strokeIndex];\n        const share = span ? (progress - span.start) / (span.span || 1e-6) : 1;\n        const distance = progress >= 1 ? stroke.length : travelled(stroke, share);\n        for (const piece of stroke.pieces) {\n          const path = paths[index];\n          const at = index++;\n          if (!path) continue;\n          const part = (distance - piece.from) / (piece.to - piece.from || 1e-6);\n          const state = part <= 0 ? 0 : part >= 1 ? 2 : 1;\n          if (state !== 1 && states[at] === state) continue;\n          states[at] = state;\n          if (state === 0) {\n            path.style.visibility = \"hidden\";\n            continue;\n          }\n          path.style.visibility = \"visible\";\n          path.style.strokeDasharray = state === 2 ? \"none\" : \"1 1\";\n          path.style.strokeDashoffset = state === 2 ? \"0\" : String(1 - part);\n        }\n      });\n    };\n\n    if (ink) ink.style.opacity = \"1\";\n    const reduceMotion =\n      typeof window.matchMedia === \"function\" &&\n      window.matchMedia(\"(prefers-reduced-motion: reduce)\").matches;\n    if (reduceMotion) {\n      draw(1);\n      live.current.onComplete?.();\n      return;\n    }\n    draw(0);\n    if (run === 0) return;\n\n    let phase: \"wait\" | \"write\" | \"hold\" | \"fade\" | \"rest\" = \"wait\";\n    /** Ms spent in the current phase, or the share written while writing. */\n    let clock = 0;\n    let frame = 0;\n    let last: number | null = null;\n    let done = false;\n\n    const tick = (now: number) => {\n      frame = 0;\n      if (!visibleRef.current) {\n        last = null;\n        return;\n      }\n      // A long gap (a hidden tab) counts as one frame, so nothing jumps ahead.\n      const elapsed = last === null ? 0 : Math.min(50, now - last);\n      last = now;\n      const settings = live.current;\n\n      if (phase === \"wait\") {\n        clock += elapsed;\n        if (clock >= Math.max(0, settings.delay) * 1000) {\n          phase = \"write\";\n          clock = 0;\n        }\n      } else if (phase === \"write\") {\n        clock = Math.min(1, clock + elapsed / (Math.max(0.05, settings.duration) * 1000));\n        draw(clock);\n        if (clock >= 1) {\n          settings.onComplete?.();\n          if (!settings.loop) {\n            done = true;\n            return;\n          }\n          phase = \"hold\";\n          clock = 0;\n        }\n      } else if (phase === \"hold\") {\n        clock += elapsed;\n        if (!settings.loop) {\n          done = true;\n          return;\n        }\n        if (clock >= Math.max(0, settings.loopDelay) * 1000) {\n          phase = \"fade\";\n          clock = 0;\n        }\n      } else if (phase === \"fade\") {\n        clock += elapsed;\n        const faded = Math.min(1, clock / FADE_MS);\n        if (ink) ink.style.opacity = String(1 - faded * faded * (3 - 2 * faded));\n        if (faded >= 1) {\n          draw(0);\n          phase = \"rest\";\n          clock = 0;\n        }\n      } else {\n        clock += elapsed;\n        if (clock >= REST_MS) {\n          if (ink) ink.style.opacity = \"1\";\n          phase = \"write\";\n          clock = 0;\n        }\n      }\n      frame = requestAnimationFrame(tick);\n    };\n\n    const resume = () => {\n      if (done || frame) return;\n      last = null;\n      frame = requestAnimationFrame(tick);\n    };\n    resumeRef.current = resume;\n    resume();\n\n    return () => {\n      cancelAnimationFrame(frame);\n      if (resumeRef.current === resume) resumeRef.current = null;\n    };\n  }, [run, strokes]);\n\n  const Tag = as as unknown as React.ComponentType<\n    React.HTMLAttributes<HTMLElement> & { ref?: React.RefCallback<HTMLElement | null> }\n  >;\n\n  const stroke = (Math.max(0.1, strokeWidth) / 100) * UNITS_PER_EM;\n  const pad = stroke / 2 + 2;\n\n  return (\n    <Tag\n      ref={(node) => {\n        hostRef.current = node;\n      }}\n      className={cn(\"inline\", className)}\n      style={style}\n    >\n      <span className=\"sr-only\">{text}</span>\n      <span ref={inkRef} aria-hidden=\"true\">\n        {words.map((word, wordIndex) => {\n          const width = word.width + pad * 2;\n          return (\n            <React.Fragment key={wordIndex}>\n              {wordIndex > 0 ? \" \" : null}\n              <svg\n                viewBox={`${(word.minX - pad).toFixed(1)} ${BOX_TOP} ${width.toFixed(1)} ${BOX_HEIGHT}`}\n                fill=\"none\"\n                stroke=\"currentColor\"\n                strokeLinecap=\"round\"\n                strokeLinejoin=\"round\"\n                focusable=\"false\"\n                className=\"inline-block overflow-visible\"\n                style={{\n                  height: `${BOX_EM}em`,\n                  width: `${((width / BOX_HEIGHT) * BOX_EM).toFixed(3)}em`,\n                  verticalAlign: `${(-(BOX_BOTTOM / BOX_HEIGHT) * BOX_EM).toFixed(3)}em`,\n                }}\n              >\n                {word.strokes.map((line, lineIndex) =>\n                  line.pieces.map((piece, pieceIndex) => (\n                    <path\n                      key={`${lineIndex}-${pieceIndex}`}\n                      d={piece.d}\n                      strokeWidth={(stroke * piece.weight).toFixed(2)}\n                      pathLength={1}\n                      style={HIDDEN_STROKE}\n                    />\n                  )),\n                )}\n              </svg>\n            </React.Fragment>\n          );\n        })}\n      </span>\n    </Tag>\n  );\n}\n"
+    }
+  ],
+  "cssVars": {
+    "theme": {
+      "font-sans": "var(--font-satoshi, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif)",
+      "font-display": "var(--font-satoshi, ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica Neue, Arial, sans-serif)",
+      "font-heading": "var(--font-cabinet, ui-sans-serif, system-ui, sans-serif)",
+      "color-background": "var(--background)",
+      "color-foreground": "var(--foreground)",
+      "color-surface": "var(--surface)",
+      "color-surface-muted": "var(--surface-muted)",
+      "color-border": "var(--border)",
+      "color-border-strong": "var(--border-strong)",
+      "color-muted": "var(--muted)",
+      "color-muted-foreground": "var(--muted-foreground)",
+      "color-ring": "var(--ring)",
+      "color-chili-50": "#fff1ee",
+      "color-chili-100": "#ffe2db",
+      "color-chili-200": "#ffa896",
+      "color-chili-300": "#ff8a73",
+      "color-chili-400": "#f15a45",
+      "color-chili-500": "#cd1c18",
+      "color-chili-600": "#b31614",
+      "color-chili-700": "#9b1313",
+      "color-chili-800": "#6a0d0e",
+      "color-chili-900": "#38000a",
+      "color-chili-950": "#1f0006",
+      "color-primitive-surface-elevated": "var(--primitive-surface-elevated)",
+      "color-primitive-surface-overlay": "var(--primitive-surface-overlay)",
+      "color-primitive-surface-hover": "var(--primitive-surface-hover)",
+      "color-primitive-surface-active": "var(--primitive-surface-active)",
+      "color-primitive-surface-selected": "var(--primitive-surface-selected)",
+      "color-primitive-border-subtle": "var(--primitive-border-subtle)",
+      "color-primitive-ring": "var(--primitive-ring)",
+      "color-primitive-text-secondary": "var(--primitive-text-secondary)",
+      "color-primitive-text-placeholder": "var(--primitive-text-placeholder)",
+      "color-primitive-text-inverse": "var(--primitive-text-inverse)",
+      "color-primitive-destructive": "var(--primitive-destructive)",
+      "color-primitive-destructive-hover": "var(--primitive-destructive-hover)",
+      "color-primitive-destructive-active": "var(--primitive-destructive-active)",
+      "color-primitive-destructive-foreground": "var(--primitive-destructive-foreground)",
+      "color-primitive-destructive-surface": "var(--primitive-destructive-surface)",
+      "color-primitive-destructive-border": "var(--primitive-destructive-border)",
+      "color-primitive-success": "var(--primitive-success)",
+      "color-primitive-warning": "var(--primitive-warning)",
+      "color-primitive-info": "var(--primitive-info)",
+      "color-primitive-control-solid": "var(--primitive-control-solid)",
+      "color-primitive-control-solid-hover": "var(--primitive-control-solid-hover)",
+      "color-primitive-control-solid-active": "var(--primitive-control-solid-active)",
+      "color-primitive-control-solid-foreground": "var(--primitive-control-solid-foreground)",
+      "color-primitive-chart-1": "var(--primitive-chart-1)",
+      "color-primitive-chart-2": "var(--primitive-chart-2)",
+      "color-primitive-chart-3": "var(--primitive-chart-3)",
+      "color-primitive-chart-4": "var(--primitive-chart-4)",
+      "color-primitive-chart-5": "var(--primitive-chart-5)",
+      "color-primitive-chart-6": "var(--primitive-chart-6)",
+      "radius-primitive": "var(--primitive-radius)",
+      "radius-primitive-control": "var(--primitive-radius-control)",
+      "radius-primitive-control-sm": "var(--primitive-radius-control-sm)",
+      "radius-primitive-surface": "var(--primitive-radius-surface)",
+      "radius-primitive-popup": "var(--primitive-radius-popup)",
+      "radius-primitive-item": "var(--primitive-radius-item)",
+      "font-primitive-sans": "var(--primitive-font-sans)",
+      "font-primitive-display": "var(--primitive-font-display)",
+      "font-primitive-mono": "var(--primitive-font-mono)",
+      "spacing-primitive-control-height-sm": "var(--primitive-control-height-sm)",
+      "spacing-primitive-control-height-md": "var(--primitive-control-height-md)",
+      "spacing-primitive-control-height-lg": "var(--primitive-control-height-lg)"
+    },
+    "light": {
+      "background": "#fafafa",
+      "foreground": "#0a0a0a",
+      "surface": "#ffffff",
+      "surface-muted": "#f4f4f5",
+      "border": "rgba(10, 10, 10, 0.08)",
+      "border-strong": "rgba(10, 10, 10, 0.16)",
+      "muted": "#f4f4f5",
+      "muted-foreground": "#52525b",
+      "ring": "#cd1c18",
+      "pattern-fg": "rgba(10, 10, 10, 0.07)",
+      "llb-primary": "#18181b",
+      "llb-primary-fg": "#ffffff",
+      "llb-success": "#1f883d",
+      "llb-error": "#cf222e",
+      "primitive-surface-elevated": "#ffffff",
+      "primitive-surface-overlay": "#ffffff",
+      "primitive-surface-hover": "color-mix(in srgb, var(--foreground) 4%, transparent)",
+      "primitive-surface-active": "color-mix(in srgb, var(--foreground) 7%, transparent)",
+      "primitive-surface-selected": "color-mix(in srgb, var(--foreground) 6%, transparent)",
+      "primitive-border-subtle": "color-mix(in srgb, var(--border) 60%, transparent)",
+      "primitive-ring": "color-mix(in srgb, var(--foreground) 45%, transparent)",
+      "primitive-text-secondary": "color-mix(in srgb, var(--foreground) 72%, transparent)",
+      "primitive-text-placeholder": "color-mix(in srgb, var(--muted-foreground) 85%, transparent)",
+      "primitive-radius": "0.75rem",
+      "primitive-font-sans": "var(--font-sans)",
+      "primitive-font-display": "var(--font-display)",
+      "primitive-font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      "primitive-control-solid": "#24292d",
+      "primitive-control-solid-hover": "#2c3237",
+      "primitive-control-solid-active": "#1e2326",
+      "primitive-control-solid-foreground": "#ffffff",
+      "primitive-chart-1": "#2a78d6",
+      "primitive-chart-2": "#1baf7a",
+      "primitive-chart-3": "#eda100",
+      "primitive-chart-4": "#008300",
+      "primitive-chart-5": "#4a3aa7",
+      "primitive-chart-6": "#e34948",
+      "primitive-text-inverse": "#ffffff",
+      "primitive-text-hint": "0.6875rem",
+      "primitive-destructive": "#dc2626",
+      "primitive-destructive-hover": "#b91c1c",
+      "primitive-destructive-active": "#991b1b",
+      "primitive-destructive-foreground": "#ffffff",
+      "primitive-destructive-surface": "rgba(220, 38, 38, 0.10)",
+      "primitive-destructive-border": "rgba(220, 38, 38, 0.45)",
+      "primitive-success": "#047857",
+      "primitive-success-surface": "rgba(4, 120, 87, 0.10)",
+      "primitive-success-border": "rgba(4, 120, 87, 0.45)",
+      "primitive-warning": "#b45309",
+      "primitive-warning-surface": "rgba(180, 83, 9, 0.10)",
+      "primitive-warning-border": "rgba(180, 83, 9, 0.45)",
+      "primitive-info": "#0369a1",
+      "primitive-info-surface": "rgba(3, 105, 161, 0.10)",
+      "primitive-info-border": "rgba(3, 105, 161, 0.45)",
+      "primitive-radius-control": "var(--primitive-radius)",
+      "primitive-radius-control-sm": "min(calc(var(--primitive-radius) * 0.8), 12px)",
+      "primitive-radius-surface": "calc(var(--primitive-radius) * 1.4)",
+      "primitive-radius-popup": "var(--primitive-radius)",
+      "primitive-radius-item": "calc(var(--primitive-radius) * 0.8)",
+      "primitive-control-height-sm": "2rem",
+      "primitive-control-height-md": "2.25rem",
+      "primitive-control-height-lg": "2.5rem",
+      "primitive-shadow-raised": "0 1px 1px -0.5px rgba(10, 10, 10, 0.08), 0 2px 6px -2px rgba(10, 10, 10, 0.08)",
+      "primitive-shadow-overlay": "0 2px 4px -1px rgba(10, 10, 10, 0.06), 0 8px 16px -4px rgba(10, 10, 10, 0.08), 0 16px 32px -8px rgba(10, 10, 10, 0.14)",
+      "primitive-shadow-modal": "0 4px 8px -2px rgba(10, 10, 10, 0.06), 0 16px 32px -8px rgba(10, 10, 10, 0.12), 0 32px 64px -16px rgba(10, 10, 10, 0.2)",
+      "primitive-edge": "rgba(10, 10, 10, 0.1)",
+      "primitive-catchlight": "rgba(10, 10, 10, 0.06)",
+      "primitive-groove-shadow": "rgba(10, 10, 10, 0.08)",
+      "primitive-groove-highlight": "rgba(255, 255, 255, 0.85)",
+      "primitive-shadow-drop": "0 1px 1px -0.5px rgba(10, 10, 10, 0.1), 0 2px 4px -1px rgba(10, 10, 10, 0.06)",
+      "primitive-shadow-recess": "inset 0 2px 3px -1px rgba(10, 10, 10, 0.1)",
+      "primitive-control-face": "var(--primitive-surface-elevated)",
+      "primitive-field-face": "var(--primitive-surface-elevated)",
+      "primitive-well": "rgba(10, 10, 10, 0.045)",
+      "primitive-shadow-well": "inset 0 1px 2px 0 rgba(10, 10, 10, 0.06)",
+      "primitive-tint-hover": "rgba(10, 10, 10, 0.045)",
+      "primitive-tint-press": "rgba(10, 10, 10, 0.06)",
+      "primitive-footer": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, black)",
+      "primitive-overlay-face": "var(--primitive-surface-overlay)",
+      "primitive-frame-face": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, black)",
+      "primitive-z-overlay": "100",
+      "primitive-z-popover": "130",
+      "primitive-z-toast": "140",
+      "primitive-backdrop": "rgba(0, 0, 0, 0.6)",
+      "primitive-motion-fast": "80ms",
+      "primitive-motion-fast-exit": "60ms",
+      "primitive-motion-moderate": "160ms",
+      "primitive-motion-moderate-exit": "120ms",
+      "primitive-motion-slow": "240ms",
+      "primitive-motion-slow-exit": "160ms",
+      "primitive-ease": "cubic-bezier(0.23, 1, 0.32, 1)"
+    },
+    "dark": {
+      "background": "#0a0a0b",
+      "foreground": "#f5f5f6",
+      "surface": "#111113",
+      "surface-muted": "#18181b",
+      "border": "rgba(255, 255, 255, 0.08)",
+      "border-strong": "rgba(255, 255, 255, 0.14)",
+      "muted": "#1c1c1f",
+      "muted-foreground": "#a1a1aa",
+      "ring": "#cd1c18",
+      "pattern-fg": "rgba(255, 255, 255, 0.06)",
+      "llb-primary": "#f5f5f6",
+      "llb-primary-fg": "#0a0a0b",
+      "llb-success": "#2da44e",
+      "llb-error": "#f85149",
+      "primitive-surface-elevated": "#0f0f10",
+      "primitive-surface-overlay": "#141415",
+      "primitive-surface-hover": "color-mix(in srgb, var(--foreground) 5%, transparent)",
+      "primitive-surface-active": "color-mix(in srgb, var(--foreground) 10%, transparent)",
+      "primitive-surface-selected": "color-mix(in srgb, var(--foreground) 8%, transparent)",
+      "primitive-border-subtle": "color-mix(in srgb, var(--border) 60%, transparent)",
+      "primitive-ring": "color-mix(in srgb, var(--foreground) 45%, transparent)",
+      "primitive-text-secondary": "color-mix(in srgb, var(--foreground) 72%, transparent)",
+      "primitive-text-placeholder": "color-mix(in srgb, var(--muted-foreground) 85%, transparent)",
+      "primitive-radius": "0.75rem",
+      "primitive-font-sans": "var(--font-sans)",
+      "primitive-font-display": "var(--font-display)",
+      "primitive-font-mono": "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace",
+      "primitive-control-solid": "#f5f3ee",
+      "primitive-control-solid-hover": "#ffffff",
+      "primitive-control-solid-active": "#e8e4da",
+      "primitive-control-solid-foreground": "#151719",
+      "primitive-chart-1": "#3987e5",
+      "primitive-chart-2": "#199e70",
+      "primitive-chart-3": "#c98500",
+      "primitive-chart-4": "#008300",
+      "primitive-chart-5": "#9085e9",
+      "primitive-chart-6": "#e66767",
+      "primitive-text-inverse": "#151719",
+      "primitive-text-hint": "0.6875rem",
+      "primitive-destructive": "#e11d2e",
+      "primitive-destructive-hover": "#c1121f",
+      "primitive-destructive-active": "#a4161a",
+      "primitive-destructive-foreground": "#ffffff",
+      "primitive-destructive-surface": "rgba(225, 29, 46, 0.12)",
+      "primitive-destructive-border": "rgba(225, 29, 46, 0.52)",
+      "primitive-success": "#34d399",
+      "primitive-success-surface": "rgba(52, 211, 153, 0.12)",
+      "primitive-success-border": "rgba(52, 211, 153, 0.45)",
+      "primitive-warning": "#fbbf24",
+      "primitive-warning-surface": "rgba(251, 191, 36, 0.12)",
+      "primitive-warning-border": "rgba(251, 191, 36, 0.45)",
+      "primitive-info": "#38bdf8",
+      "primitive-info-surface": "rgba(56, 189, 248, 0.12)",
+      "primitive-info-border": "rgba(56, 189, 248, 0.45)",
+      "primitive-radius-control": "var(--primitive-radius)",
+      "primitive-radius-control-sm": "min(calc(var(--primitive-radius) * 0.8), 12px)",
+      "primitive-radius-surface": "calc(var(--primitive-radius) * 1.4)",
+      "primitive-radius-popup": "var(--primitive-radius)",
+      "primitive-radius-item": "calc(var(--primitive-radius) * 0.8)",
+      "primitive-control-height-sm": "2rem",
+      "primitive-control-height-md": "2.25rem",
+      "primitive-control-height-lg": "2.5rem",
+      "primitive-shadow-raised": "inset 0 1px 0 0 rgba(255, 255, 255, 0.05), 0 1px 2px -1px rgba(0, 0, 0, 0.6), 0 2px 6px -2px rgba(0, 0, 0, 0.5)",
+      "primitive-shadow-overlay": "inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 2px 4px -1px rgba(0, 0, 0, 0.4), 0 8px 16px -4px rgba(0, 0, 0, 0.45), 0 16px 32px -8px rgba(0, 0, 0, 0.65)",
+      "primitive-shadow-modal": "inset 0 1px 0 0 rgba(255, 255, 255, 0.06), 0 4px 8px -2px rgba(0, 0, 0, 0.4), 0 16px 32px -8px rgba(0, 0, 0, 0.55), 0 32px 64px -16px rgba(0, 0, 0, 0.75)",
+      "primitive-edge": "rgba(255, 255, 255, 0.09)",
+      "primitive-catchlight": "rgba(255, 255, 255, 0.16)",
+      "primitive-groove-shadow": "rgba(0, 0, 0, 0.55)",
+      "primitive-groove-highlight": "rgba(255, 255, 255, 0.05)",
+      "primitive-shadow-drop": "0 1px 1px -0.5px rgba(0, 0, 0, 0.6), 0 2px 4px -1px rgba(0, 0, 0, 0.4)",
+      "primitive-shadow-recess": "inset 0 2px 3px -1px rgba(0, 0, 0, 0.5)",
+      "primitive-control-face": "var(--primitive-frame-face)",
+      "primitive-field-face": "var(--primitive-frame-face)",
+      "primitive-well": "rgba(0, 0, 0, 0.35)",
+      "primitive-shadow-well": "inset 0 1px 2px 0 rgba(0, 0, 0, 0.45)",
+      "primitive-tint-hover": "rgba(255, 255, 255, 0.06)",
+      "primitive-tint-press": "rgba(0, 0, 0, 0.2)",
+      "primitive-footer": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, white)",
+      "primitive-overlay-face": "color-mix(in srgb, var(--primitive-surface-overlay) 94%, white)",
+      "primitive-frame-face": "color-mix(in srgb, var(--primitive-surface-elevated) 97%, white)",
+      "primitive-z-overlay": "100",
+      "primitive-z-popover": "130",
+      "primitive-z-toast": "140",
+      "primitive-backdrop": "rgba(0, 0, 0, 0.6)",
+      "primitive-motion-fast": "80ms",
+      "primitive-motion-fast-exit": "60ms",
+      "primitive-motion-moderate": "160ms",
+      "primitive-motion-moderate-exit": "120ms",
+      "primitive-motion-slow": "240ms",
+      "primitive-motion-slow-exit": "160ms",
+      "primitive-ease": "cubic-bezier(0.23, 1, 0.32, 1)"
+    }
+  },
+  "css": {
+    "@layer components": {
+      "[data-surface]": {
+        "--surface-tint": "transparent",
+        "border-width": "1px",
+        "border-style": "solid",
+        "border-color": "var(--surface-rim)",
+        "border-top-color": "var(--surface-rim-top)",
+        "background-color": "var(--surface-face)",
+        "background-image": "linear-gradient(var(--surface-tint), var(--surface-tint))",
+        "--tw-shadow": "var(--surface-depth)",
+        "box-shadow": "var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)"
+      },
+      "[data-surface=\"control\"]": {
+        "--surface-face": "var(--primitive-control-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"field\"]": {
+        "--surface-face": "var(--primitive-field-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"fill\"]": {
+        "--surface-face": "var(--primitive-control-solid)",
+        "--surface-rim": "color-mix(in srgb, var(--surface-face) 88%, black)",
+        "--surface-rim-top": "color-mix(in srgb, var(--surface-face) 80%, white)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"flat\"], [data-surface=\"toggle\"], [data-surface=\"toggle-fill\"]": {
+        "--surface-face": "transparent",
+        "--surface-rim": "transparent",
+        "--surface-rim-top": "transparent",
+        "--surface-depth": "0 0 #0000"
+      },
+      "[data-surface=\"toggle\"]:is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"])": {
+        "--surface-face": "var(--primitive-control-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"toggle-fill\"]:is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"])": {
+        "--surface-face": "var(--primitive-control-solid)",
+        "--surface-rim": "color-mix(in srgb, var(--surface-face) 88%, black)",
+        "--surface-rim-top": "color-mix(in srgb, var(--surface-face) 80%, white)",
+        "--surface-depth": "var(--primitive-shadow-drop)"
+      },
+      "[data-surface=\"well\"]": {
+        "--surface-face": "var(--primitive-well)",
+        "--surface-rim": "transparent",
+        "--surface-rim-top": "transparent",
+        "--surface-depth": "var(--primitive-shadow-well)"
+      },
+      "[data-surface=\"frame\"]": {
+        "--surface-face": "var(--primitive-frame-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-catchlight)",
+        "--surface-depth": "0 0 #0000"
+      },
+      "[data-surface=\"panel\"]": {
+        "--surface-face": "var(--primitive-surface-elevated)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-edge)",
+        "--surface-depth": "var(--primitive-shadow-raised)"
+      },
+      "[data-surface=\"overlay\"]": {
+        "--surface-face": "var(--primitive-overlay-face)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-edge)",
+        "--surface-depth": "var(--primitive-shadow-overlay)"
+      },
+      "[data-surface=\"modal\"]": {
+        "--surface-face": "var(--primitive-surface-elevated)",
+        "--surface-rim": "var(--primitive-edge)",
+        "--surface-rim-top": "var(--primitive-edge)",
+        "--surface-depth": "var(--primitive-shadow-modal)"
+      },
+      "[data-surface=\"footer\"]": {
+        "--surface-face": "var(--primitive-footer)",
+        "--surface-rim": "transparent",
+        "--surface-rim-top": "transparent",
+        "--surface-depth": "0 0 #0000",
+        "border-width": "0",
+        "background-image": "linear-gradient(to bottom, var(--primitive-groove-shadow) 0 1px, var(--primitive-groove-highlight) 1px 2px)",
+        "background-size": "100% 2px",
+        "background-repeat": "no-repeat",
+        "background-position": "top"
+      },
+      "@media (hover: hover)": {
+        "[data-surface]:where(button, a[href], summary, label, [role=\"button\"], [role=\"tab\"], [role=\"combobox\"], [role=\"option\"], [role=\"menuitem\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):hover": {
+          "--surface-tint": "var(--primitive-tint-hover)"
+        },
+        ":is([data-surface=\"control\"], [data-surface=\"field\"]):is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):hover": {
+          "--surface-tint": "var(--primitive-tint-hover)"
+        }
+      },
+      ":is([data-surface=\"control\"], [data-surface=\"field\"]):is([data-pressed]:not([data-pressed=\"false\"]), [aria-pressed=\"true\"])": {
+        "--surface-tint": "var(--primitive-tint-press)",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "var(--primitive-shadow-recess)"
+      },
+      ":is([data-surface=\"control\"], [data-surface=\"field\"], [data-surface=\"fill\"], [data-surface=\"toggle\"], [data-surface=\"toggle-fill\"]):is([aria-expanded=\"true\"], [data-popup-open]):not(input, textarea)": {
+        "--surface-tint": "var(--primitive-tint-press)",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "var(--primitive-shadow-recess)"
+      },
+      ":is([data-surface=\"control\"], [data-surface=\"field\"], [data-surface=\"fill\"], [data-surface=\"toggle\"], [data-surface=\"toggle-fill\"]):where(button, a[href], summary, [role=\"button\"], [role=\"tab\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):active": {
+        "--surface-tint": "var(--primitive-tint-press)",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "var(--primitive-shadow-recess)"
+      },
+      "[data-surface=\"flat\"]:where(button, a[href], summary, [role=\"button\"], [role=\"tab\"]):where(:not(:disabled, [data-disabled], [aria-disabled=\"true\"])):active": {
+        "--surface-tint": "var(--primitive-tint-press)"
+      },
+      "[data-surface]:is([aria-invalid=\"true\"], :has(> :is(input, textarea)[aria-invalid=\"true\"]))": {
+        "--surface-rim": "var(--primitive-destructive-border)",
+        "--surface-rim-top": "var(--primitive-destructive-border)"
+      },
+      "[data-surface][data-surface]:is(:disabled, [data-disabled], [aria-disabled=\"true\"])": {
+        "--surface-tint": "transparent",
+        "--surface-rim-top": "var(--surface-rim)",
+        "--surface-depth": "0 0 #0000"
+      },
+      "[data-groove]": {
+        "flex-shrink": "0",
+        "border-width": "0",
+        "background-image": "linear-gradient(var(--groove-direction, to bottom), var(--primitive-groove-shadow) 0 1px, var(--primitive-groove-highlight) 1px 2px)"
+      },
+      "[data-groove=\"horizontal\"]": {
+        "height": "2px"
+      },
+      "[data-groove=\"vertical\"]": {
+        "--groove-direction": "to right",
+        "width": "2px",
+        "align-self": "stretch"
+      },
+      "[data-carve]": {
+        "background-image": "linear-gradient(to bottom, var(--primitive-groove-shadow) 0 1px, var(--primitive-groove-highlight) 1px 2px)",
+        "background-repeat": "no-repeat",
+        "background-size": "100% 2px"
+      },
+      "[data-carve=\"top\"]": {
+        "background-position": "top"
+      },
+      "[data-carve=\"bottom\"]": {
+        "background-position": "bottom"
+      }
+    },
+    "@layer base": {
+      ":where([data-wensity-primitive])": {
+        "font-family": "var(--primitive-font-sans)"
+      }
+    },
+    "@utility scrollbar-hidden": {
+      "scrollbar-width": "none",
+      "-ms-overflow-style": "none",
+      "&::-webkit-scrollbar": {
+        "display": "none"
+      }
+    },
+    "@keyframes wensity-marquee-x": {
+      "from": {
+        "transform": "translate3d(0, 0, 0)"
+      },
+      "to": {
+        "transform": "translate3d(-50%, 0, 0)"
+      }
+    },
+    "@keyframes wensity-marquee-x-reverse": {
+      "from": {
+        "transform": "translate3d(-50%, 0, 0)"
+      },
+      "to": {
+        "transform": "translate3d(0, 0, 0)"
+      }
+    },
+    "@keyframes wensity-morph-rot-cw": {
+      "from": {
+        "transform": "rotate(0deg)"
+      },
+      "to": {
+        "transform": "rotate(360deg)"
+      }
+    },
+    "@keyframes wensity-morph-rot-ccw": {
+      "from": {
+        "transform": "rotate(0deg)"
+      },
+      "to": {
+        "transform": "rotate(-360deg)"
+      }
+    }
+  },
+  "docs": "Free Wensity component. Installs to @components/wensity/handwriting-animation.tsx. For Pro components and updates, use pnpm dlx wensity@latest add handwriting-animation.",
+  "categories": [
+    "Text Animations",
+    "wensity",
+    "free"
+  ],
+  "meta": {
+    "wensity": {
+      "slug": "handwriting-animation",
+      "access": "free",
+      "category": "Text Animations",
+      "kind": "component",
+      "componentUrl": "https://ui.wensity.com/components/handwriting-animation",
+      "shadcnUrl": "https://ui.wensity.com/r/handwriting-animation",
+      "cliInstall": "pnpm dlx wensity@latest add handwriting-animation"
+    }
+  }
+}
